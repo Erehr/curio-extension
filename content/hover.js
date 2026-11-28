@@ -40,9 +40,14 @@
     const s = C.known()
     if (!s || !s.on || !s.hover) return hide()
     lastTargetRef = p.t && typeof p.t === 'object' ? new WeakRef(p.t) : null
-    // galleries lay a transparent layer over their pictures; a background under the pointer is no reason for a button
-    const found = C.findTarget(p.t, { x: p.x, y: p.y }, s.hoverMin, s.eagle, { skipBackground: true })
-    if (!found.el || !found.el.isConnected || !SHOWN.has(found.kind) || (!found.marked && !/^(img|video|canvas|svg)$/i.test(found.el.tagName))) return hide()
+    // the element under the pointer, its own background picture included
+    let found = C.findTarget(p.t, null, s.hoverMin, s.eagle)
+    if (!found.el || !SHOWN.has(found.kind)) {
+      // galleries lay a transparent layer over their pictures; a background under the pointer is no reason for a button
+      found = C.findTarget(p.t, { x: p.x, y: p.y }, s.hoverMin, s.eagle, { skipBackground: true })
+      if (!found.el || !SHOWN.has(found.kind) || (!found.marked && !/^(img|video|canvas|svg)$/i.test(found.el.tagName))) return hide()
+    }
+    if (!found.el.isConnected) return hide()
     if (found.el === overRef?.deref()) return
     overRef = new WeakRef(found.el)
     C.hoverButton.show(found.el.getBoundingClientRect(), s.hoverCorner, s.hoverSize, (ev) => {

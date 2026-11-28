@@ -252,11 +252,12 @@ async function fetchFile(url, d) {
     let r
     if (credentials === 'include') {
       try {
-        // avoid carrying ambient cookies across a redirect to another site or private address
+        // a redirect is followed with cookies only from an address on the page's own site
         r = await fetch(url, { credentials: 'include', redirect: 'error', signal: ctrl.signal })
       } catch {
         if (ctrl.signal.aborted) return null
-        r = await fetch(url, { credentials: 'omit', signal: ctrl.signal })
+        // a signed-in site's download link that hands over to its file server still needs the person's cookies
+        r = await fetch(url, { credentials: C.sameSite(url, d.pageUrl) ? 'include' : 'omit', signal: ctrl.signal })
       }
     } else {
       r = await fetch(url, { credentials: 'omit', signal: ctrl.signal })
