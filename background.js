@@ -154,6 +154,12 @@ chrome.storage.onChanged.addListener((changes, area) => {
     pushSettings()
     hoverScript()
   }
+  if (changes.conn) {
+    store.conn().then(async (conn) => {
+      const open = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] }).catch(() => [])
+      if (open.length) chrome.runtime.sendMessage({ type: M.connChanged, conn }).catch(() => {})
+    }).catch(() => {})
+  }
 })
 
 async function pushSettings() {
@@ -563,7 +569,14 @@ async function pageSave(msg, sender) {
 }
 
 async function forgetOld() {
-  for (const rec of await store.allCaptures()) if (Date.now() - rec.at > 60 * 60 * 1000 && cap.FINAL.has(rec.state)) await store.dropCapture(rec.id)
+  const activeRuleIds = new Set()
+  for (const rec of await store.allCaptures()) {
+    if (Date.now() - rec.at > 60 * 60 * 1000 && cap.FINAL.has(rec.state)) await store.dropCapture(rec.id)
+    else if (rec.ruleId && !cap.FINAL.has(rec.state)) activeRuleIds.add(rec.ruleId)
+  }
+  const rules = await chrome.declarativeNetRequest.getSessionRules().catch(() => [])
+  const stale = rules.map((r) => r.id).filter((id) => !activeRuleIds.has(id))
+  if (stale.length) await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: stale }).catch(() => {})
 }
 
 async function where(rec) {
@@ -640,10 +653,11 @@ async function dispatch(rec) {
   rec = rec.via === 'bytes' ? cap.advance(rec, 'fetching', { ruleId: await refererRule(rec) }) : cap.advance(rec, 'sending')
   await store.putCapture(rec)
   // a page's choice and a rule's place leave the last destination as it was, and a rule's tags don't stay with it
-  if (!['page', 'rule'].includes(rec.from)) await store.setDest(dst.remember(await store.dest(), { ...rec.dest, tags: rec.dest.tags.filter((t) => !(rec.ruleTags || []).includes(t)) }, C.hostOf(rec.draft.pageUrl || '')))
+  if (!['page', 'rule'].includes(rec.from)) await store.updateDest((d) => dst.remember(d, { ...rec.dest, tags: rec.dest.tags.filter((t) => !(rec.ruleTags || []).includes(t)) }, C.hostOf(rec.draft.pageUrl || '')))
   await show(rec, 'busy', S.sending(await where(rec)))
   await ensureSender()
-  await chrome.runtime.sendMessage({ type: M.send, capture: rec, conn: await store.conn() }).catch(() => {})
+  const ok = await chrome.runtime.sendMessage({ type: M.send, capture: rec, conn: await store.conn() }).then(() => true, () => false)
+  if (!ok) dropRule(rec)
 }
 
 /**
@@ -699,6 +713,19 @@ async function onLaunchTimeout(msg) {
 }
 
 const dropRule = (rec) => rec.ruleId && chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [rec.ruleId] }).catch(() => {})
+
+/** Serializes progress and completion transitions per capture id so an in-flight progress update never overwrites a final state. */
+const captureTurns = new Map()
+function runCaptureTurn(id, fn) {
+  const key = String(id || '')
+  const prev = captureTurns.get(key) || Promise.resolve()
+  const next = prev.then(fn, fn).catch((e) => console.error(e))
+  const done = next.finally(() => {
+    if (captureTurns.get(key) === done) captureTurns.delete(key)
+  })
+  captureTurns.set(key, done)
+  return done
+}
 
 async function onProgress(msg) {
   let rec = await store.getCapture(msg.id)
@@ -881,10 +908,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   switch (msg.type) {
     case M.progress:
-      onProgress(msg)
+      runCaptureTurn(msg.id, () => onProgress(msg))
       return false
     case M.done:
-      onDone(msg)
+      runCaptureTurn(msg.id, () => onDone(msg))
       return false
     case M.bytesRequest:
       relayBytes(msg)

@@ -259,20 +259,25 @@ async function libraryChanged(initial = null, quiet = false) {
   const lib = current()
   $('libSwatch').style.background = lib?.color || ''
   const [d, s] = await Promise.all([store.dest(), store.settings()])
+  if (gen !== generation) return
   const mem = library ? d.perLibrary[library] : null
   const host = dst.hostOf(what?.capture?.draft?.pageUrl || what?.url || '')
   chosen = [...(initial?.folders ?? dst.rememberedFolders(d, library, { mode: s.rememberFolder || 'never', host }))]
   const captureTags = what?.capture?.draft?.tags || []
   const ruleTags = what?.capture?.ruleTags || []
-  if (initial?.tags != null) tags = Tags.add(captureTags, initial.tags.join(','))
+  if (quiet && initial?.tags != null) tags = [...initial.tags]
+  else if (initial?.tags != null) tags = Tags.add(captureTags, initial.tags.join(','))
   else if (keepTags) tags = Tags.add(tags.length ? tags : mem?.tags || [], [...captureTags, ...ruleTags].join(','))
   else tags = Tags.add(captureTags, ruleTags.join(','))
   recentTags = d.recentTags || []
   const cached = library ? await store.lists(library) : null
+  if (gen !== generation) return
   if (cached) lists = { folders: cached.folders || [], tags: cached.tags || [], tagGroups: cached.tagGroups || [], fields: cached.fields || [] }
   else lists = { folders: [], tags: [], tagGroups: [], fields: [] }
   if (lists.folders.some((f) => f.icon)) await loadAll()
+  if (gen !== generation) return
   await recent()
+  if (gen !== generation) return
   draw()
   if (!lib) {
     updateSend()
@@ -285,6 +290,7 @@ async function libraryChanged(initial = null, quiet = false) {
     lists = { folders, tags: tagList, tagGroups, fields }
     recentFromCurio = fromCurio
     await store.setLists(library, lists)
+    if (gen !== generation) return
     if (initial?.paths?.length) {
       const { ids, missing } = dst.resolvePaths(initial.paths, folders)
       chosen = [...new Set([...ids, ...chosen])]
@@ -293,12 +299,14 @@ async function libraryChanged(initial = null, quiet = false) {
     } else say('')
     chosen = chosen.filter((id) => folders.some((f) => f.id === id))
     if (folders.some((f) => f.icon)) await loadAll()
+    if (gen !== generation) return
     await recent()
+    if (gen !== generation) return
     draw()
   } catch (e) {
     if (gen === generation) say(e.message, 'error')
   }
-  updateSend()
+  if (gen === generation) updateSend()
 }
 
 /** The folders used last here and in Curio's window, newest first. */
@@ -897,6 +905,7 @@ async function send() {
   if (what.file) {
     const file = what.file
     const source = what.url
+    sending = 'file'
     try {
       const ext = (file.name.match(/\.[^.]+$/) || [''])[0]
       const fileName = name && name !== file.name.replace(/\.[^.]+$/, '') ? cleanTitle(name) + ext : file.name
@@ -905,11 +914,13 @@ async function send() {
       const fields = Choices.filled(choices(), values)
       const answer = await connection.whileBusy(() => curio.item.add.fromBytes({ library, folders: dest.folders, tags: dest.tags, ...(notes ? { annotation: notes } : {}), ...(source ? { sourceUrl: source } : {}), ...(rating ? { rating } : {}), ...(favorite ? { favorite: true } : {}), ...(explicit ? { explicit: true } : {}), ...(Object.keys(fields).length ? { fields } : {}), ...bytes, name: fileName }), { onBusy: () => status(S.opening(lib.name)) })
       const o = outcome(answer)
-      await store.setDest(dst.remember(await store.dest(), dest, dst.hostOf(source)))
+      await store.updateDest((d) => dst.remember(d, dest, dst.hostOf(source)))
       if (o.state === 'failed') throw new Error(o.message)
       status(o.state === 'queued' ? S.queued(lib.name) : S.added(dst.label(dest, libs, lists.folders)), 'ok')
+      sending = null
       done()
     } catch (e) {
+      sending = null
       status(e.code === 'network' ? S.off : e.message, 'error')
       $('launchInline').hidden = e.code !== 'network'
       updateSend()

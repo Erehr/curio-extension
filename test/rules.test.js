@@ -93,4 +93,12 @@ test('file selectors resolve by page-level conditions with last matching rule fi
   assert.deepEqual(fileSelectors(rules, { pageUrl: 'https://www.art.test/home', pageTitle: 'Home' }, 'www.art.test'), ['img.preview'])
   assert.deepEqual(fileSelectors(rules, { pageUrl: 'https://other.test/', pageTitle: 'Other' }, 'other.test'), [])
   assert.equal(apply(rules, PIC, 'www.art.test').fileFrom, 'img.element-only')
+
+  const guarded = [
+    { id: 's1', conditions: [{ field: 'site', op: 'is', value: 'art.test' }], stop: true },
+    { id: 's2', conditions: [{ field: 'site', op: 'is', value: 'art.test' }], fileFrom: 'img.after-stop' },
+    { id: 'm1', conditions: [{ field: 'site', op: 'is', value: 'mix.test' }, { field: 'kind', op: 'is', value: 'video' }], fileFrom: 'video.only' },
+  ]
+  assert.deepEqual(fileSelectors(guarded, { pageUrl: PIC.pageUrl, pageTitle: PIC.pageTitle }, 'www.art.test'), [])
+  assert.deepEqual(fileSelectors(guarded, { pageUrl: 'https://mix.test/a', pageTitle: 'Mix' }, 'mix.test'), [])
 })

@@ -59,16 +59,25 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   else if (msg.type === M.resume) {
     restore(msg.conn).then(() => reply(true), () => reply(false))
     return true
+  } else if (msg.type === M.connChanged && msg.conn) {
+    latestConn = msg.conn
+    for (const h of held.values()) h.conn = msg.conn
+    if (held.size) watch(msg.conn)
   } else if (msg.type === M.queueDrop) held.delete(String(msg.id))
   else if (msg.type === M.launch) {
+    latestConn = msg.conn
     for (const h of held.values()) h.conn = msg.conn
     watch(msg.conn)
   } else if (msg.type === M.held) reply([...held.keys(), ...resuming])
   return false
 })
 
+/** Latest connection settings pushed by the worker, so port/token updates reach queued captures. */
+let latestConn = null
+
 /** What the queue kept from before this document started (a browser restart, an extension reload), held again with the connection the worker gives. */
 async function restore(conn) {
+  latestConn = conn
   for (const e of await queue.all()) if (!held.has(e.id) && !resuming.has(e.id)) held.set(e.id, { rec: e.rec, conn, file: e.file })
   for (const h of held.values()) h.conn = conn
   if (held.size) watch()
@@ -84,7 +93,7 @@ async function hold(rec, conn, file, why, finish) {
   } catch (e) {
     console.error(e)
   }
-  held.set(rec.id, { rec, conn, file })
+  held.set(rec.id, { rec, conn: latestConn || conn, file })
   report(M.progress, rec.id, { state: 'waiting', why })
   watch()
 }
@@ -95,23 +104,31 @@ let watching = false
 
 /** Watches for Curio while captures wait or a launch was asked for, and sends what waited once it answers, however it was started. */
 async function watch(conn = null) {
-  if (conn) launchUntil = Date.now() + 30000
+  if (conn) {
+    latestConn = conn
+    launchUntil = Date.now() + 30000
+  }
   if (watching) return
   watching = true
   try {
     while (held.size || Date.now() < launchUntil) {
       await new Promise((r) => setTimeout(r, Date.now() < launchUntil ? 500 : 3000))
-      const c = held.values().next().value?.conn || conn
+      const c = latestConn || held.values().next().value?.conn || conn
       if (!c) break
       const st = await state(c, 1500)
-      if (st.state !== 'off') {
+      if (st.state === 'up') {
         launchUntil = 0
         // each is taken out before it is sent, so a second look never sends it twice
         for (const [id, h] of [...held]) {
           held.delete(id)
           resuming.add(id)
-          track(run(h.rec, h.conn, h)).finally(() => resuming.delete(id))
+          track(run(h.rec, latestConn || h.conn, h)).finally(() => resuming.delete(id))
         }
+        continue
+      }
+      if (st.state !== 'off') {
+        // refused or missing token: keep queued captures intact until the user re-pairs
+        launchUntil = 0
         continue
       }
       if (launchUntil && Date.now() >= launchUntil) {
