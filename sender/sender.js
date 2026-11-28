@@ -195,8 +195,20 @@ async function fetchFile(url, d) {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), 120000)
   try {
-    const r = await fetch(url, { credentials, signal: ctrl.signal })
+    let r
+    if (credentials === 'include') {
+      try {
+        // avoid carrying ambient cookies across a redirect to another site or private address
+        r = await fetch(url, { credentials: 'include', redirect: 'error', signal: ctrl.signal })
+      } catch {
+        if (ctrl.signal.aborted) return null
+        r = await fetch(url, { credentials: 'omit', signal: ctrl.signal })
+      }
+    } else {
+      r = await fetch(url, { credentials: 'omit', signal: ctrl.signal })
+    }
     if (!r.ok) return null
+    if (r.redirected && r.url && !C.fetchable(r.url, d.pageUrl)) return null
     const type = r.headers.get('content-type') || ''
     if (NOT_A_FILE.test(type)) return null
     const length = Number(r.headers.get('content-length') || 0)

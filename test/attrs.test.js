@@ -52,8 +52,8 @@ test('hints are cut to size and addresses kept to http and https', () => {
 })
 
 test('private and loopback hosts', () => {
-  for (const h of ['localhost', '127.0.0.1', '10.1.2.3', '192.168.0.4', '172.20.0.1', '169.254.1.1', '::1', 'fd00::1', 'printer.local', 'a.localhost']) assert.equal(C.isPrivateHost(h), true, h)
-  for (const h of ['example.com', '8.8.8.8', '172.32.0.1', '2001:db8::1']) assert.equal(C.isPrivateHost(h), false, h)
+  for (const h of ['localhost', 'localhost.', '127.0.0.1', '10.1.2.3', '192.168.0.4', '172.20.0.1', '169.254.1.1', '::1', 'fd00::1', 'printer.local', 'printer.local.', 'a.localhost', 'a.localhost.', 'svc.internal.']) assert.equal(C.isPrivateHost(h), true, h)
+  for (const h of ['example.com', 'example.com.', '8.8.8.8', '172.32.0.1', '2001:db8::1']) assert.equal(C.isPrivateHost(h), false, h)
 })
 
 test('same site by registrable domain', () => {
@@ -61,10 +61,11 @@ test('same site by registrable domain', () => {
   assert.equal(C.sameSite('https://a.example.co.uk/', 'https://b.example.co.uk/'), true)
   assert.equal(C.sameSite('https://other.co.uk/', 'https://example.co.uk/'), false)
   assert.equal(C.sameSite('https://cdn.test/', PAGE), false)
+  assert.equal(C.sameSite('https://evil.com./', 'https://victim.com./secret'), false)
 })
 
 test('the worker checks a draft again: a page on the internet can\'t point the extension at this computer', () => {
-  const d = C.checkDraft({ kind: 'image', src: 'http://127.0.0.1:8080/secret.png', candidates: ['http://127.0.0.1:8080/secret.png', 'https://cdn.example.com/a.png', 'file:///c:/x'], title: 'x'.repeat(300), tags: ['a', 'a'], pageUrl: 'ignored' }, PAGE)
+  const d = C.checkDraft({ kind: 'image', src: 'http://127.0.0.1:8080/secret.png', candidates: ['http://127.0.0.1:8080/secret.png', 'http://localhost.:8080/secret.png', 'https://cdn.example.com/a.png', 'file:///c:/x'], title: 'x'.repeat(300), tags: ['a', 'a'], pageUrl: 'ignored' }, PAGE)
   assert.deepEqual(d.candidates, ['https://cdn.example.com/a.png'])
   assert.equal(d.src, '')
   assert.equal(d.title.length, 200)
@@ -72,6 +73,11 @@ test('the worker checks a draft again: a page on the internet can\'t point the e
   assert.equal(d.pageUrl, PAGE)
   const local = C.checkDraft({ kind: 'image', src: 'http://127.0.0.1:8080/a.png', candidates: ['http://127.0.0.1:8080/a.png'] }, 'http://127.0.0.1:9000/page')
   assert.deepEqual(local.candidates, ['http://127.0.0.1:8080/a.png'])
+  // non-http pages (about:blank, blob:) and public iframes inside localhost fail closed for private targets
+  assert.deepEqual(C.checkDraft({ kind: 'image', src: 'http://127.0.0.1:8080/a.png', candidates: ['http://127.0.0.1:8080/a.png'] }, 'about:blank').candidates, [])
+  assert.deepEqual(C.checkDraft({ kind: 'image', src: 'http://169.254.169.254/latest', candidates: ['http://169.254.169.254/latest'] }, 'blob:https://evil.test/1').candidates, [])
+  assert.deepEqual(C.checkDraft({ kind: 'image', src: 'http://127.0.0.1:8080/a.png', candidates: ['http://127.0.0.1:8080/a.png'] }, 'http://127.0.0.1:9000/page', { frameUrl: 'https://third.party/embed' }).candidates, [])
+  assert.deepEqual(C.checkDraft({ kind: 'image', src: 'http://127.0.0.1:8080/a.png', candidates: ['http://127.0.0.1:8080/a.png'] }, '', { allowPrivate: true }).candidates, ['http://127.0.0.1:8080/a.png'])
 })
 
 test('a draft of an unknown kind is the page, and a link without an address is the page', () => {

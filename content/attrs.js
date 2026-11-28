@@ -183,7 +183,7 @@
 
   const hostOf = (u) => {
     try {
-      return new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, '')
+      return new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
     } catch {
       return ''
     }
@@ -192,7 +192,7 @@
 
   /** Loopback, private, link-local and .local addresses: what a page on the internet must not make the extension fetch. */
   C.isPrivateHost = function (host) {
-    const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '')
+    const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
     if (!h) return true
     if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || h === '0.0.0.0') return true
     const v4 = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
@@ -207,8 +207,8 @@
   const TWO_PART = /\.(co|com|net|org|gov|edu|ac|or|ne|go)\.[a-z]{2}$/
   /** The site of a host, roughly its registrable domain: the last two labels, three under such as co.uk. */
   C.siteOf = function (host) {
-    const h = String(host || '').toLowerCase()
-    if (/^[\d.]+$/.test(h) || h.includes(':')) return h
+    const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+    if (!h || /^[\d.]+$/.test(h) || h.includes(':')) return h
     const parts = h.split('.')
     return parts.slice(TWO_PART.test(h) ? -3 : -2).join('.')
   }
@@ -305,11 +305,14 @@
   }
 
   /** Whether the extension may fetch an address for a page: blob: and data: always, a web address on this computer or its network only for a page that is on one itself. */
-  C.fetchable = function (u, pageUrl) {
+  C.fetchable = function (u, pageUrl, { allowPrivate = false } = {}) {
     if (typeof u !== 'string') return false
     if (/^(blob|data):/i.test(u)) return true
     const ok = C.httpUrl(u, undefined)
-    return !!ok && (C.isPrivateHost(hostOf(pageUrl)) || !C.isPrivateHost(hostOf(ok)))
+    if (!ok) return false
+    const pageHost = hostOf(pageUrl)
+    const fromPrivate = allowPrivate || (!!pageHost && C.isPrivateHost(pageHost))
+    return fromPrivate || !C.isPrivateHost(hostOf(ok))
   }
 
   /**
@@ -317,10 +320,11 @@
    * @param {any} d
    * @param {(u: string) => string[]} expand
    */
-  C.expandCandidates = function (d, expand) {
+  C.expandCandidates = function (d, expand, opts = {}) {
     if (d.inPage || d.kind === 'link' || d.kind === 'page') return d
     const all = [...new Set(d.candidates.flatMap((c) => expand(c)))]
-    return { ...d, candidates: all.filter((u) => C.fetchable(u, d.pageUrl) && u.length <= LIMITS.url).slice(0, LIMITS.candidates) }
+    const allowed = (u) => C.fetchable(u, d.pageUrl, opts) && (!opts.frameUrl || C.fetchable(u, opts.frameUrl, opts))
+    return { ...d, candidates: all.filter((u) => allowed(u) && u.length <= LIMITS.url).slice(0, LIMITS.candidates) }
   }
 
   const KINDS = new Set(['image', 'video', 'audio', 'svg', 'canvas', 'file', 'link', 'page'])
@@ -337,9 +341,11 @@
     return Object.values(o).every((v) => !Number.isNaN(v)) && o.w >= 8 && o.h >= 8 && o.vw >= 1 ? o : undefined
   }
 
-  C.checkDraft = function (d, pageUrl) {
+  C.checkDraft = function (d, pageUrl, { allowPrivate = false, frameUrl = null } = {}) {
     const page = C.httpUrl(pageUrl, undefined) || ''
-    const allowed = (u) => C.fetchable(u, page)
+    const hasFrame = frameUrl !== null
+    const frame = hasFrame ? C.httpUrl(frameUrl, undefined) || '' : ''
+    const allowed = (u) => C.fetchable(u, page, { allowPrivate }) && (!hasFrame || C.fetchable(u, frame, { allowPrivate }))
     let kind = KINDS.has(d?.kind) ? d.kind : 'page'
     const inPage = !!d?.inPage
     let src = typeof d?.src === 'string' ? d.src : ''
@@ -372,7 +378,7 @@
       },
       type: d?.type === 'file' || d?.type === 'link' ? d.type : '',
       stream: kind === 'link' && !!d?.stream,
-      referer: d?.referer && C.sameSite(d.referer, page) ? C.httpUrl(d.referer, undefined) : '',
+      referer: d?.referer && C.sameSite(d.referer, hasFrame ? frame : page) ? C.httpUrl(d.referer, undefined) : '',
       size: d?.size && Number.isFinite(d.size.w) && Number.isFinite(d.size.h) ? { w: d.size.w, h: d.size.h } : undefined,
       box: box(d?.box),
     }

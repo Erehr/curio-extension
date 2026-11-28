@@ -455,8 +455,8 @@ function fromInfo(info, tab) {
 }
 
 /** The checked draft with the larger versions the site rules know, and the tab's title where the page gave none. */
-function complete(draft, tab) {
-  const d = C.expandCandidates(draft, siteCandidates)
+function complete(draft, tab, opts) {
+  const d = C.expandCandidates(draft, siteCandidates, opts)
   if (!d.pageTitle) d.pageTitle = C.text(tab?.title || '', C.LIMITS.title)
   if (!d.title && d.kind === 'page') d.title = d.pageTitle
   return d
@@ -468,15 +468,17 @@ async function trigger({ ask = false, info, tab, trigger = 'menu' }) {
   const selectors = trigger === 'menu' ? await fileSelectorsFor(pageUrl, tab?.title || '') : []
   const raw = tabId != null && tabId >= 0 ? await askFrame(tabId, info.frameId, info, undefined, selectors) : null
   const frameId = Number.isInteger(raw?.frameId) ? raw.frameId : info.frameId ?? 0
-  await start({ raw: raw || fromInfo(info, tab), tab, pageUrl, frameId, ask, trigger })
+  const frameUrl = frameId !== 0 ? info.frameUrl || '' : null
+  await start({ raw: raw || fromInfo(info, tab), tab, pageUrl, frameUrl, frameId, ask, trigger })
 }
 
 /**
  * A capture from a draft, checked against the tab's own address, then sent or asked about in the panel.
  * `dest` is a destination the person picked in the page (a folder of the drag card); it keeps its place and takes the rules' tags.
  */
-async function start({ raw, tab, pageUrl, frameId = 0, ask = false, trigger, dest = undefined, shot = undefined }) {
-  const draft = complete(C.checkDraft(raw, pageUrl), tab)
+async function start({ raw, tab, pageUrl, frameUrl = null, frameId = 0, ask = false, trigger, dest = undefined, shot = undefined }) {
+  const checkOpts = frameUrl !== null ? { frameUrl } : undefined
+  const draft = complete(C.checkDraft(raw, pageUrl, checkOpts), tab, checkOpts)
   // the worker's own: a screenshot the sender holds
   if (shot) draft.shot = shot
   const settings = await store.settings()
@@ -555,7 +557,9 @@ async function pageSave(msg, sender) {
     if (row) dest = row.dest
     else ask = true
   }
-  await start({ raw: msg.draft, tab, pageUrl: tab.url || '', frameId: sender.frameId ?? 0, ask, trigger: msg.how, dest })
+  const frameId = sender.frameId ?? 0
+  const frameUrl = frameId !== 0 ? sender.url || '' : null
+  await start({ raw: msg.draft, tab, pageUrl: tab.url || '', frameUrl, frameId, ask, trigger: msg.how, dest })
 }
 
 async function forgetOld() {
@@ -758,7 +762,8 @@ async function toastAction(msg, sender) {
 
 /** A capture the panel made from a drop or a paste. */
 async function newFromPanel(msg) {
-  const draft = complete(C.checkDraft(msg.draft, msg.draft?.pageUrl || ''), null)
+  const checkOpts = { allowPrivate: !msg.draft?.pageUrl }
+  const draft = complete(C.checkDraft(msg.draft, msg.draft?.pageUrl || '', checkOpts), null, checkOpts)
   const rec = cap.make({ draft, dest: null, trigger: 'panel', tabId: null })
   await store.putCapture(rec)
   return { id: rec.id }
@@ -796,14 +801,23 @@ async function cookiesFor(msg) {
   if (!rec || rec.mode === 'link' || !(await store.settings()).cookies) return {}
   const d = rec.draft
   const url = rec.urls?.[0] || d.src
-  if (!/^https?:/i.test(url) || (d.srcFromAttr && !C.sameSite(url, d.pageUrl))) return {}
-  const own = await chrome.cookies.getAll({ url }).catch(() => [])
+  const same = C.sameSite(url, d.pageUrl)
+  if (!/^https?:/i.test(url) || (d.srcFromAttr && !same)) return {}
+  let storeId
+  if (rec.tabId != null) {
+    const [tab, stores] = await Promise.all([chrome.tabs.get(rec.tabId).catch(() => null), chrome.cookies.getAllCookieStores().catch(() => [])])
+    storeId = stores.find((s) => s.tabIds.includes(rec.tabId))?.id
+    if (tab?.incognito && !storeId) return {}
+  }
+  const base = storeId ? { url, storeId } : { url }
+  const own = await chrome.cookies.getAll(base).catch(() => [])
   // those the address's site keeps for the page's site only (partitioned), which the page's own request sends too
   const page = /^https?:/i.test(d.pageUrl || '') ? new URL(d.pageUrl) : null
-  const parted = page ? await chrome.cookies.getAll({ url, partitionKey: { topLevelSite: `${page.protocol}//${C.siteOf(page.hostname)}` } }).catch(() => []) : []
+  const parted = page ? await chrome.cookies.getAll({ ...base, partitionKey: { topLevelSite: `${page.protocol}//${C.siteOf(page.hostname)}` } }).catch(() => []) : []
   const seen = new Set()
   const parts = []
   for (const c of [...parted, ...own]) {
+    if (!same && (c.sameSite === 'strict' || c.sameSite === 'lax')) continue
     if (seen.has(c.name)) continue
     seen.add(c.name)
     parts.push(`${c.name}=${c.value}`)
