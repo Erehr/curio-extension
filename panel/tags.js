@@ -76,8 +76,16 @@ export function sections(p) {
 
 /** The group list beside the tags: All, each group, Uncategorized. */
 export function groupRows(tags, groups) {
-  const count = (id) => tags.filter((t) => (id === 'none' ? !t.groupIds?.length : id == null ? true : t.groupIds?.includes(id))).length
-  return [{ id: null, name: 'All', icon: 'bookmark-filled', count: tags.length }, ...groups.map((g) => ({ id: g.id, name: g.name, color: g.color, icon: 'bookmark', count: count(g.id) })), { id: 'none', name: 'Uncategorized', icon: 'question-mark', count: count('none') }]
+  const counts = new Map()
+  let uncategorized = 0
+  for (const t of tags) {
+    if (!t.groupIds?.length) uncategorized++
+    else {
+      const ids = t.groupIds.length > 1 ? new Set(t.groupIds) : t.groupIds
+      for (const id of ids) counts.set(id, (counts.get(id) || 0) + 1)
+    }
+  }
+  return [{ id: null, name: 'All', icon: 'bookmark-filled', count: tags.length }, ...groups.map((g) => ({ id: g.id, name: g.name, color: g.color, icon: 'bookmark', count: counts.get(g.id) || 0 })), { id: 'none', name: 'Uncategorized', icon: 'question-mark', count: uncategorized }]
 }
 
 /**

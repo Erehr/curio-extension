@@ -147,13 +147,47 @@ chrome.runtime.onConnect.addListener((port) => {
   if (!w || port.sender?.tab?.id !== w.tabId) return port.disconnect()
   const parts = []
   let type = ''
+  let total = 0
+  let done = false
+  const close = () => {
+    parts.length = 0
+    done = true
+    try {
+      port.disconnect()
+    } catch {}
+  }
   port.onMessage.addListener((m) => {
-    if (m.t === 'meta') type = String(m.type || '')
-    else if (m.t === 'chunk' && typeof m.data === 'string') parts.push(bytesOf(m.data))
-    else if (m.t === 'end') w.ok({ blob: new Blob(parts, { type }), type })
-    else if (m.t === 'error') w.no(new Error(String(m.message || 'The page couldn\'t read it')))
+    if (done) return
+    if (m.t === 'meta') {
+      type = String(m.type || '')
+      if (Number(m.size) > MAX_UPLOAD) {
+        close()
+        w.no(new TooLarge(Number(m.size)))
+      }
+    } else if (m.t === 'chunk' && typeof m.data === 'string') {
+      const chunk = bytesOf(m.data)
+      total += chunk.byteLength
+      if (total > MAX_UPLOAD) {
+        close()
+        w.no(new TooLarge(total))
+        return
+      }
+      parts.push(chunk)
+    } else if (m.t === 'end') {
+      const blob = new Blob(parts, { type })
+      close()
+      w.ok({ blob, type })
+    } else if (m.t === 'error') {
+      close()
+      w.no(new Error(String(m.message || 'The page couldn\'t read it')))
+    }
   })
-  port.onDisconnect.addListener(() => w.no(new Error('Page closed')))
+  port.onDisconnect.addListener(() => {
+    if (done) return
+    parts.length = 0
+    done = true
+    w.no(new Error('Page closed'))
+  })
 })
 
 /** A screenshot cut to the marked area; the image's width over the page's width gives the device pixels per CSS pixel. A `small` one is the panel's preview, at most 480 pixels across. */
@@ -161,17 +195,20 @@ async function keepShot({ id, data, crop, small }) {
   let blob = await (await fetch(data)).blob()
   if (crop) {
     const bmp = await createImageBitmap(blob)
-    const scale = bmp.width / crop.vw
-    const x = Math.max(0, Math.round(crop.x * scale))
-    const y = Math.max(0, Math.round(crop.y * scale))
-    const w = Math.min(bmp.width - x, Math.round(crop.w * scale))
-    const h = Math.min(bmp.height - y, Math.round(crop.h * scale))
-    if (w < 1 || h < 1) throw new Error('Nothing in the marked area')
-    const k = small ? Math.min(1, 480 / Math.max(w, h)) : 1
-    const canvas = new OffscreenCanvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)))
-    canvas.getContext('2d')?.drawImage(bmp, x, y, w, h, 0, 0, canvas.width, canvas.height)
-    bmp.close()
-    blob = await canvas.convertToBlob(small ? { type: 'image/jpeg', quality: 0.85 } : { type: 'image/png' })
+    try {
+      const scale = bmp.width / crop.vw
+      const x = Math.max(0, Math.round(crop.x * scale))
+      const y = Math.max(0, Math.round(crop.y * scale))
+      const w = Math.min(bmp.width - x, Math.round(crop.w * scale))
+      const h = Math.min(bmp.height - y, Math.round(crop.h * scale))
+      if (w < 1 || h < 1) throw new Error('Nothing in the marked area')
+      const k = small ? Math.min(1, 480 / Math.max(w, h)) : 1
+      const canvas = new OffscreenCanvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)))
+      canvas.getContext('2d')?.drawImage(bmp, x, y, w, h, 0, 0, canvas.width, canvas.height)
+      blob = await canvas.convertToBlob(small ? { type: 'image/jpeg', quality: 0.85 } : { type: 'image/png' })
+    } finally {
+      bmp.close()
+    }
   }
   shots.set(id, blob)
   lastShot = Date.now()

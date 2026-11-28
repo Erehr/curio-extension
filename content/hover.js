@@ -8,8 +8,13 @@
   C.hovering = C.alive
 
   const SHOWN = new Set(['image', 'video', 'svg', 'canvas'])
-  /** @type {Element | null} */
-  let over = null
+  /** @type {WeakRef<Element> | null} */
+  let overRef = null
+  /** @type {WeakRef<any> | null} */
+  let lastTargetRef = null
+  /** @type {{ t: any, x: number, y: number } | null} */
+  let pending = null
+  let raf = 0
   /** @type {[string, any, any][]} */
   const listeners = []
   const on = (type, f, opts) => {
@@ -17,8 +22,33 @@
     listeners.push([type, f, opts])
   }
   function hide() {
-    over = null
+    if (raf) {
+      cancelAnimationFrame(raf)
+      raf = 0
+    }
+    pending = null
+    overRef = null
+    lastTargetRef = null
     C.hoverButton.hide()
+  }
+
+  function check() {
+    raf = 0
+    const p = pending
+    pending = null
+    if (!p) return
+    const s = C.known()
+    if (!s || !s.on || !s.hover) return hide()
+    lastTargetRef = p.t && typeof p.t === 'object' ? new WeakRef(p.t) : null
+    // galleries lay a transparent layer over their pictures; a background under the pointer is no reason for a button
+    const found = C.findTarget(p.t, { x: p.x, y: p.y }, s.hoverMin, s.eagle, { skipBackground: true })
+    if (!found.el || !found.el.isConnected || !SHOWN.has(found.kind) || (!found.marked && !/^(img|video|canvas|svg)$/i.test(found.el.tagName))) return hide()
+    if (found.el === overRef?.deref()) return
+    overRef = new WeakRef(found.el)
+    C.hoverButton.show(found.el.getBoundingClientRect(), s.hoverCorner, s.hoverSize, (ev) => {
+      if (!ev.isTrusted) return
+      C.draftFrom(found).then((draft) => draft && chrome.runtime.sendMessage({ type: 'page.save', draft, how: 'hover' }).catch(() => {}))
+    })
   }
 
   on('mouseover', (e) => {
@@ -28,21 +58,12 @@
     }
     if (C.isOurs(e.target)) return
     const t = e.composedPath()[0]
+    if (t && t === lastTargetRef?.deref()) return
     const s = C.known()
     if (!s) return void C.greet()
     if (!s.on || !s.hover) return hide()
-    let found = C.findTarget(t, null, s.hoverMin, s.eagle)
-    if (!found.el || !SHOWN.has(found.kind)) {
-      // galleries lay a transparent layer over their pictures; a background under the pointer is no reason for a button
-      found = C.findTarget(t, { x: e.clientX, y: e.clientY }, s.hoverMin, s.eagle)
-      if (!found.el || !/^(img|video|canvas|svg)$/i.test(found.el.tagName)) return hide()
-    }
-    if (found.el === over) return
-    over = found.el
-    C.hoverButton.show(found.el.getBoundingClientRect(), s.hoverCorner, s.hoverSize, (ev) => {
-      if (!ev.isTrusted) return
-      C.draftFrom(found).then((draft) => draft && chrome.runtime.sendMessage({ type: 'page.save', draft, how: 'hover' }).catch(() => {}))
-    })
+    pending = { t, x: e.clientX, y: e.clientY }
+    if (!raf) raf = requestAnimationFrame(check)
   }, { capture: true, passive: true })
   on('scroll', hide, { capture: true, passive: true })
   on('resize', hide, { passive: true })

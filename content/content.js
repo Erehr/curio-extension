@@ -19,7 +19,7 @@
   let settings = { on: true, minSize: 48, eagle: true, drag: true, altClick: true, hover: false, hoverCorner: 'bottom-right', hoverSize: 20, hoverMin: 200 }
   /** Whether `settings` came from the worker yet; until then nothing in the page acts on them. */
   let known = false
-  /** @type {{ target: any, x: number, y: number, at: number } | null} */
+  /** @type {{ target: WeakRef<any> | null, x: number, y: number, at: number } | null} */
   let last = null
 
   // asked on the first gesture, not on load, so pages that are only looked at never wake the worker
@@ -39,7 +39,8 @@
   const onDown = (e) => e.button === 2 && remember(e)
   function remember(e) {
     if (!alive()) return retire()
-    last = { target: e.composedPath()[0] || e.target, x: e.clientX, y: e.clientY, at: Date.now() }
+    const el = e.composedPath()[0] || e.target
+    last = { target: el && typeof el === 'object' ? new WeakRef(el) : null, x: e.clientX, y: e.clientY, at: Date.now() }
     greet()
   }
   function retire() {
@@ -96,7 +97,13 @@
     return null
   }
 
-  const recentPointer = () => (last && Date.now() - last.at < 15000 ? last : null)
+  const recentPointer = () => {
+    if (!last || Date.now() - last.at >= 15000) {
+      last = null
+      return null
+    }
+    return { target: last.target?.deref() || null, x: last.x, y: last.y, at: last.at }
+  }
 
   async function draftFor(info, use, fileSelectors = null) {
     await greet()
@@ -133,18 +140,34 @@
   // only the page reads blob:, data:, canvas and inline SVG sources, and a same-origin address the extension couldn't fetch
   async function sendBytes({ captureId, inPageId }) {
     const port = chrome.runtime.connect({ name: 'bytes:' + captureId })
+    let closed = false
+    port.onDisconnect.addListener(() => {
+      closed = true
+    })
     try {
       const entry = C.inPage.get(inPageId)
       if (!entry) throw new Error('No longer on the page')
       if (entry.src && /^https?:/i.test(entry.src) && new URL(entry.src).origin !== location.origin) throw new Error('Another site\'s address')
       const blob = await C.readInPage(entry)
+      if (closed) return
+      const limit = 512 * 1024 * 1024
+      if (blob.size > limit) throw new Error(`File is too large (${Math.round(blob.size / 1e6)} MB)`)
       port.postMessage({ t: 'meta', type: blob.type, size: blob.size })
       // 6 MiB of bytes is 8 MiB of base64, and a multiple of 3, so the chunks join into one base64 text
       const step = 6 * 1024 * 1024
-      for (let at = 0; at < blob.size; at += step) port.postMessage({ t: 'chunk', data: await base64(blob.slice(at, at + step)) })
-      port.postMessage({ t: 'end' })
+      for (let at = 0; at < blob.size; at += step) {
+        if (closed) return
+        const data = await base64(blob.slice(at, at + step))
+        if (closed) return
+        port.postMessage({ t: 'chunk', data })
+      }
+      if (!closed) port.postMessage({ t: 'end' })
     } catch (e) {
-      port.postMessage({ t: 'error', message: String(e && e.message ? e.message : e) })
+      if (!closed) {
+        try {
+          port.postMessage({ t: 'error', message: String(e && e.message ? e.message : e) })
+        } catch {}
+      }
     }
   }
 

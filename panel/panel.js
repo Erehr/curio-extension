@@ -455,6 +455,16 @@ function noFolder() {
   drawFolders()
 }
 
+function markActive(box, i) {
+  let hit = null
+  for (const r of box.querySelectorAll('.p-row')) {
+    const on = r.dataset.i === String(i)
+    r.classList.toggle('act', on)
+    if (on) hit = r
+  }
+  hit?.scrollIntoView({ block: 'nearest' })
+}
+
 function folderKey(e) {
   const rows = folderList.filter((r) => !r.sep)
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -462,7 +472,7 @@ function folderKey(e) {
     if (!rows.length) return
     folderKeyNav = true
     folderActive = folderActive < 0 ? 0 : (folderActive + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
-    drawFolders(true)
+    markActive($('folders'), folderActive)
   } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
     if (!e.target.value.trim() && !(folderKeyNav && folderActive >= 0)) return
     e.preventDefault()
@@ -596,14 +606,15 @@ function addTagFromInput() {
 }
 
 function tagKey(e) {
-  const names = Tags.order($('tagRows'))
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault()
     openTagPicker()
+    const names = Tags.order($('tagRows'))
     if (!names.length) return
     tagActive = tagActive < 0 ? 0 : (tagActive + (e.key === 'ArrowDown' ? 1 : -1) + names.length) % names.length
-    drawTagPicker(true)
+    markActive($('tagRows'), tagActive)
   } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+    const names = Tags.order($('tagRows'))
     // a half-typed tag is only committed by Enter or a comma
     if (!$('tagPicker').hidden && tagActive >= 0 && names[tagActive]) {
       e.preventDefault()
@@ -655,8 +666,25 @@ function formatDuration(sec) {
   return `${m}:${String(s % 60).padStart(2, '0')}`
 }
 
+/** @type {string | null} */ let previewUrl = null
+
+function clearPreview() {
+  if (previewUrl) {
+    URL.revokeObjectURL(previewUrl)
+    previewUrl = null
+  }
+  const preview = $('preview')
+  for (const v of preview.querySelectorAll('video')) {
+    v.pause()
+    v.removeAttribute('src')
+    v.load()
+  }
+  preview.replaceChildren()
+}
+
 function setCapture(rec) {
   showForm()
+  clearPreview()
   folderActive = -1
   folderKeyNav = false
   what = { capture: rec }
@@ -675,6 +703,7 @@ function setCapture(rec) {
     const ext = extOfUrl(d.src).toUpperCase() || 'VIDEO'
     meta.push(ext)
     v.onloadedmetadata = () => {
+      if (what?.capture?.id !== rec.id) return
       show(v)
       const parts = []
       if (v.videoWidth) parts.push(`${v.videoWidth} × ${v.videoHeight}`)
@@ -684,25 +713,26 @@ function setCapture(rec) {
       caption()
       v.play().catch(() => {})
     }
-    v.onerror = () => fallback(rec, preview)
+    v.onerror = () => what?.capture?.id === rec.id && fallback(rec, preview)
     v.src = d.src
   } else if (/^https?:/i.test(d.src) && (d.kind === 'image' || d.kind === 'file')) {
     const img = new Image()
     img.alt = ''
     img.onload = () => {
+      if (what?.capture?.id !== rec.id) return
       show(img)
       if (d.kind !== 'image') return
       meta.unshift(`${img.naturalWidth} × ${img.naturalHeight}`)
       caption()
     }
-    img.onerror = () => d.kind === 'image' && fallback(rec, preview)
+    img.onerror = () => what?.capture?.id === rec.id && d.kind === 'image' && fallback(rec, preview)
     img.src = d.candidates[d.candidates.length - 1] || d.src
   } else if (d.shot) {
     chrome.runtime.sendMessage({ type: M.shotData, id: d.shot }).then((data) => {
       if (typeof data !== 'string' || what?.capture?.id !== rec.id) return
       const img = new Image()
       img.alt = ''
-      img.onload = () => show(img)
+      img.onload = () => what?.capture?.id === rec.id && show(img)
       img.src = data
     }, () => {})
   } else if (/^(blob|data):/i.test(d.src) || d.inPage) fallback(rec, preview)
@@ -750,6 +780,7 @@ function setCapture(rec) {
 /** A file, with the address it was dragged from when a page gave one. */
 function setFile(file, url = '') {
   showForm()
+  clearPreview()
   folderActive = -1
   folderKeyNav = false
   what = { file, url: /^https?:/i.test(url) ? url : '' }
@@ -765,11 +796,13 @@ function setFile(file, url = '') {
   if (file.type.startsWith('image/')) {
     const img = new Image()
     img.alt = ''
+    const objUrl = (previewUrl = URL.createObjectURL(file))
     img.onload = () => {
+      if (previewUrl !== objUrl) return
       preview.replaceChildren(img)
       caption(`${img.naturalWidth} × ${img.naturalHeight}`)
     }
-    img.src = URL.createObjectURL(file)
+    img.src = objUrl
   } else if (file.type.startsWith('video/')) {
     const v = document.createElement('video')
     v.muted = true
@@ -777,7 +810,9 @@ function setFile(file, url = '') {
     v.loop = true
     v.playsInline = true
     v.preload = 'auto'
+    const objUrl = (previewUrl = URL.createObjectURL(file))
     v.onloadedmetadata = () => {
+      if (previewUrl !== objUrl) return
       preview.replaceChildren(v)
       const parts = []
       if (v.videoWidth) parts.push(`${v.videoWidth} × ${v.videoHeight}`)
@@ -785,7 +820,7 @@ function setFile(file, url = '') {
       caption(parts.join(' · ') || kb)
       v.play().catch(() => {})
     }
-    v.src = URL.createObjectURL(file)
+    v.src = objUrl
   }
   caption()
   $('drop').classList.add('has')
@@ -841,7 +876,7 @@ function reset() {
   what = null
   folderActive = -1
   folderKeyNav = false
-  $('preview').replaceChildren()
+  clearPreview()
   $('what').hidden = true
   $('drop').classList.remove('has')
   $('name').value = ''
@@ -1137,6 +1172,7 @@ async function dropBetween(e) {
 }
 
 function wire() {
+  addEventListener('pagehide', clearPreview)
   $('options').append(icon('settings', 16))
   $('presetSave').append(icon('device-floppy', 15))
   $('presetDelete').append(icon('trash', 15))

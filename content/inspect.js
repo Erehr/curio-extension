@@ -139,18 +139,18 @@
     return null
   }
 
-  function underPoint(root, x, y, min, seen = new Set()) {
+  function underPoint(root, x, y, min, seen = new Set(), skipBackground = false) {
     if (!root.elementsFromPoint) return null
     for (const e of root.elementsFromPoint(x, y)) {
       if (seen.has(e)) continue
       seen.add(e)
       if (e.shadowRoot && !seen.has(e.shadowRoot)) {
         seen.add(e.shadowRoot)
-        const inner = underPoint(e.shadowRoot, x, y, min, seen)
+        const inner = underPoint(e.shadowRoot, x, y, min, seen, skipBackground)
         if (inner) return inner
       }
       if (e.matches(MEDIA) && bigEnough(e, min)) return e.tagName === 'PICTURE' ? e.querySelector('img') : e
-      if (bgUrl(e)) {
+      if (!skipBackground && bgUrl(e)) {
         const r = e.getBoundingClientRect()
         if (r.width >= min && r.height >= min) return e
       }
@@ -213,18 +213,21 @@
    * What to collect from where the pointer was, nearest first: an element the page marked, media, a background picture, media under an overlay, a link, else the page.
    * @returns {{ el: Element | null, kind: string, marked?: boolean }}
    */
-  C.findTarget = function (target, point, min, eagle) {
+  C.findTarget = function (target, point, min, eagle, opts = {}) {
+    const skipBg = !!opts.skipBackground
     const marked = '[data-curio-src], [data-curio-collectable], [curio-src], [curio-collectable]' + (eagle ? ', [eagle-src]' : '')
     if (target && target.nodeType === 1) {
       const m = closest(target, marked)
       if (m) return { el: m, kind: m.matches(MEDIA) ? kindOf(m) : 'image', marked: true }
       const media = mediaAt(target, min)
       if (media) return { el: media, kind: kindOf(media) }
-      const bg = backgroundAt(target, min)
-      if (bg) return { el: bg, kind: 'image' }
+      if (!skipBg) {
+        const bg = backgroundAt(target, min)
+        if (bg) return { el: bg, kind: 'image' }
+      }
     }
     if (point) {
-      const under = underPoint(document, point.x, point.y, min)
+      const under = underPoint(document, point.x, point.y, min, new Set(), skipBg)
       if (under) return { el: under, kind: kindOf(under) }
     }
     const a = target && target.nodeType === 1 ? closest(target, 'a[href]') : null
