@@ -120,7 +120,8 @@
   }
 
   async function draftFrom(found, info = {}) {
-    if (found.el) await settle(found.el)
+    const target = found.el || document.body || document.documentElement
+    if (target) await settle(target)
     const draft = C.draftOf(found, { eagle: settings.eagle, info })
     if (found.el && top) {
       const r = found.el.getBoundingClientRect()

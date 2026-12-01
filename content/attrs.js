@@ -383,7 +383,7 @@
       box: box(d?.box),
     }
     if (kind === 'page') {
-      out.src = page
+      out.src = out.srcFromAttr && src ? src : page
       out.candidates = []
     }
     return out

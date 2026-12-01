@@ -315,7 +315,8 @@
     const pageUrl = location.href
     const top = window === window.top
     const pageTitle = top ? meta('meta[property="og:title"]') || document.title : document.title
-    const levels = el ? C.levelsOf(el) : [attrsOf(document.documentElement)]
+    const pageLevels = [...(document.body ? [attrsOf(document.body)] : []), ...(document.documentElement ? [attrsOf(document.documentElement)] : [])]
+    const levels = el ? C.levelsOf(el) : pageLevels
     const h = C.cleanHints(C.rawHints(levels, C.metas(), opts.eagle), document.baseURI, pageUrl)
     let src = ''
     let shown = ''
@@ -357,7 +358,7 @@
     else title = C.titleOf({ attr: h.title, alt: el?.getAttribute('alt') || '', title: el?.getAttribute('title') || '', aria: el?.getAttribute('aria-label') || '', caption: caption || '', url: src || shown, pageTitle })
     let notes = h.notes || ''
     if (!notes && kind === 'page' && top) notes = C.text(meta('meta[property="og:description"]') || meta('meta[name="description"]'), C.LIMITS.notes, true)
-    if (kind === 'page' && top) {
+    if (kind === 'page' && top && !h.src) {
       const canon = document.querySelector('link[rel="canonical"]')?.getAttribute('href')
       const c = canon ? C.httpUrl(canon, document.baseURI) : ''
       if (c && C.sameSite(c, pageUrl)) src = c

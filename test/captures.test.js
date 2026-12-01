@@ -81,13 +81,28 @@ test('a large file goes by its upload id', () => {
   assert.equal('data' in params, false)
 })
 
-test('a link goes through fromUrls, so a plugin may take it, and carries no sourceUrl, which would replace its address', () => {
+test('a link saves as a bookmark without downloaders, while an unchecked page URL routes to downloaders instead of uploading its thumbnail screenshot', () => {
   const { op, params } = callFor(routed({ ...DRAFT, kind: 'link', src: 'https://site.test/other', title: 'Other' }), null)
   assert.equal(op, 'item.add.fromUrls')
-  assert.deepEqual([params.urls, params.as, params.name, params.wait], [['https://site.test/other'], 'link', 'Other', false])
+  assert.deepEqual([params.urls, params.as, params.handlers, params.name, params.wait], [['https://site.test/other'], 'link', false, 'Other', false])
   assert.equal('sourceUrl' in params, false)
-  const local = callFor(routed({ ...DRAFT, kind: 'link', src: 'http://localhost:3000/', title: 'Dev' }), null)
+  assert.equal('cookies' in params, false)
+  assert.equal('cookieJar' in params, false)
+  const jar = [{ domain: '.site.test', path: '/', secure: true, expires: 1900000000, name: 'sid', value: '1' }]
+  const withCookies = callFor(routed({ ...DRAFT, kind: 'link', src: 'https://site.test/watch', title: 'Watch' }), null, { referer: 'https://site.test/', cookies: 'sid=1', cookieJar: jar, userAgent: 'Browser/1' })
+  assert.deepEqual([withCookies.params.referer, withCookies.params.cookies, withCookies.params.cookieJar, withCookies.params.userAgent], ['https://site.test/', 'sid=1', jar, 'Browser/1'])
+  const pageDl = make({ draft: { ...DRAFT, kind: 'page', src: 'https://www.reddit.com/r/test/comments/abc/', candidates: [], shot: 's1', type: 'file' }, dest: DEST, trigger: 'command' })
+  const pageRoute = { ...pageDl, ...routeOf(pageDl, { isPrivate: PRIVATE, browser: true }) }
+  assert.equal(pageRoute.via, 'url', 'unchecking Save as link on a page routes its URL to Curio downloaders rather than uploading the screenshot')
+  const pageCall = callFor(pageRoute, null, { cookies: 'sid=1', cookieJar: jar })
+  assert.equal(pageCall.op, 'item.add.fromUrls')
+  assert.equal('as' in pageCall.params, false)
+  assert.equal('handlers' in pageCall.params, false)
+  assert.deepEqual(pageCall.params.cookieJar, jar)
+  const local = callFor(routed({ ...DRAFT, kind: 'link', src: 'http://localhost:3000/', title: 'Dev' }), null, { cookies: 'sid=1', cookieJar: jar })
   assert.deepEqual([local.op, local.params.url, local.params.name], ['item.add.bookmark', 'http://localhost:3000/', 'Dev'])
+  assert.equal('cookies' in local.params, false)
+  assert.equal('cookieJar' in local.params, false)
 })
 
 test('a capture sent again has a request id of its own, since Curio answers a repeated one with what the first call did', () => {

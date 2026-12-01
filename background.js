@@ -820,16 +820,16 @@ async function sendFromPanel(msg) {
 }
 
 /**
- * The `Cookie` header the browser would send opening a download's address, for the sender to put in its call, never kept.
- * None while the setting is off, and none for an address a page's attribute named on another site.
+ * The cookies the browser would send opening a download or link address, for the sender to put in its call, never kept.
+ * None while the setting is off, none for local bookmarks, and none for an address a page's attribute named on another site.
  */
 async function cookiesFor(msg) {
   const rec = await store.getCapture(String(msg.id))
-  if (!rec || rec.mode === 'link' || !(await store.settings()).cookies) return {}
+  if (!rec || rec.via === 'bookmark' || !(await store.settings()).cookies) return {}
   const d = rec.draft
   const url = rec.urls?.[0] || d.src
   const same = C.sameSite(url, d.pageUrl)
-  if (!/^https?:/i.test(url) || (d.srcFromAttr && !same)) return {}
+  if (!/^https?:/i.test(url) || C.isPrivateHost(C.hostOf(url)) || (d.srcFromAttr && !same)) return {}
   let storeId
   if (rec.tabId != null) {
     const [tab, stores] = await Promise.all([chrome.tabs.get(rec.tabId).catch(() => null), chrome.cookies.getAllCookieStores().catch(() => [])])
@@ -842,15 +842,39 @@ async function cookiesFor(msg) {
   const page = /^https?:/i.test(d.pageUrl || '') ? new URL(d.pageUrl) : null
   const parted = page ? await chrome.cookies.getAll({ ...base, partitionKey: { topLevelSite: `${page.protocol}//${C.siteOf(page.hostname)}` } }).catch(() => []) : []
   const seen = new Set()
+  const seenJar = new Set()
   const parts = []
+  const cookieJar = []
+  let jarBytes = 0
   for (const c of [...parted, ...own]) {
-    if (!same && (c.sameSite === 'strict' || c.sameSite === 'lax')) continue
-    if (seen.has(c.name)) continue
-    seen.add(c.name)
-    parts.push(`${c.name}=${c.value}`)
+    const isNav = rec.mode === 'link' || d.kind === 'page' || d.kind === 'link'
+    if (!same && (c.sameSite === 'strict' || (!isNav && c.sameSite === 'lax'))) continue
+    if (!seen.has(c.name)) {
+      seen.add(c.name)
+      parts.push(`${c.name}=${c.value}`)
+    }
+    const domain = c.hostOnly ? String(c.domain || '').replace(/^\.+/, '') : String(c.domain || '').startsWith('.') ? c.domain : `.${c.domain || ''}`
+    const path = c.path || '/'
+    const key = `${domain}\t${path}\t${c.name}`
+    const size = domain.length + path.length + String(c.name || '').length + String(c.value || '').length
+    if (domain && c.name && !seenJar.has(key) && cookieJar.length < 200 && jarBytes + size <= 60 * 1024) {
+      seenJar.add(key)
+      jarBytes += size
+      cookieJar.push({
+        domain,
+        path,
+        secure: !!c.secure,
+        expires: Number.isFinite(c.expirationDate) ? Math.max(0, Math.floor(c.expirationDate)) : 0,
+        name: c.name,
+        value: c.value,
+      })
+    }
   }
   const header = parts.join('; ')
-  return header && header.length <= 16 * 1024 ? { cookies: header } : {}
+  const out = {}
+  if (header && header.length <= 16 * 1024) out.cookies = header
+  if (cookieJar.length) out.cookieJar = cookieJar
+  return out
 }
 
 async function relayBytes(msg) {

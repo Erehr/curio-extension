@@ -119,6 +119,20 @@ test('favorite and explicit attributes are read and checked as booleans', () => 
   assert.equal(C.checkDraft({ kind: 'image', src: 'https://cdn.example.com/a.png', favorite: 'yes' }, PAGE).favorite, undefined)
 })
 
+test('page captures preserve data-curio-* metadata and explicit public data-curio-src', () => {
+  const fromBodyAndHtml = C.rawHints([{ 'data-curio-tags': 'video, synth', 'data-curio-title': 'From body' }, { 'data-curio-tags': 'from-html', 'data-curio-annotation': 'Notes on html' }])
+  const h = C.cleanHints(fromBodyAndHtml, PAGE, PAGE)
+  assert.deepEqual(h.tags, ['video', 'synth'])
+  assert.equal(h.title, 'From body')
+  assert.equal(h.notes, 'Notes on html')
+  const kept = C.checkDraft({ kind: 'page', src: 'https://cdn.example.com/video/1', srcFromAttr: true, tags: ['a'], fields: { prompt: 'hello' } }, PAGE)
+  assert.equal(kept.src, 'https://cdn.example.com/video/1')
+  assert.deepEqual(kept.fields, { prompt: 'hello' })
+  // private data-curio-src on a public page still falls back to pageUrl
+  const blocked = C.checkDraft({ kind: 'page', src: 'http://127.0.0.1:8080/secret', srcFromAttr: true }, PAGE)
+  assert.equal(blocked.src, PAGE)
+})
+
 test('parseShortcut and matchesShortcut handle standard and macOS formats while ignoring repeat and AltGraph', () => {
   const altD = C.parseShortcut('Alt+D')
   assert.deepEqual(altD, { alt: true, ctrl: false, shift: false, meta: false, code: 'KeyD', key: 'D' })

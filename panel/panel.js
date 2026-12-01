@@ -760,8 +760,8 @@ function setCapture(rec) {
   if (!keepTags) tags = Tags.add(d.tags || [], (rec.ruleTags || []).join(','))
   drawChoices()
   drawTags()
-  // a page with its screenshot is saved as the link, or unchecked as the screenshot
-  const address = (/^https?:/i.test(d.src) && d.kind !== 'page' && d.kind !== 'link') || (d.kind === 'page' && !!d.shot)
+  // Checked saves a .url bookmark (skipping downloaders); unchecked downloads the file or hands the page URL to Curio's downloaders.
+  const address = /^https?:/i.test(d.src) && !(d.shot && d.kind !== 'page' && d.kind !== 'link')
   $('asLinkRow').hidden = !address
   $('asLink').checked = rec.mode === 'link'
   asked = rec.asked && rec.asked.reachable && !rec.asked.followed ? rec.asked : null
@@ -963,7 +963,8 @@ async function send() {
     return
   }
   sending = what.capture.id
-  const r = await chrome.runtime.sendMessage({ type: M.captureSend, id: sending, dest, edits: { title: name, notes, tags: [], rating, favorite, explicit, fields: Choices.patch(choices(), what.capture.draft.fields, values), mode: $('asLinkRow').hidden ? what.capture.mode : $('asLink').checked ? 'link' : 'file' } })
+  const mode = $('asLinkRow').hidden ? what.capture.mode : $('asLink').checked ? 'link' : 'file'
+  const r = await chrome.runtime.sendMessage({ type: M.captureSend, id: sending, dest, edits: { title: name, notes, tags: [], rating, favorite, explicit, fields: Choices.patch(choices(), what.capture.draft.fields, values), mode } })
   if (r?.error) {
     sending = null
     status(r.error, 'error')
