@@ -190,9 +190,31 @@ chrome.runtime.onConnect.addListener((port) => {
   })
 })
 
-/** A screenshot cut to the marked area; the image's width over the page's width gives the device pixels per CSS pixel. A `small` one is the panel's preview, at most 480 pixels across. */
-async function keepShot({ id, data, crop, small }) {
-  let blob = await (await fetch(data)).blob()
+/** A screenshot cut to the marked area, or a YouTube video's cover poster; the image's width over the page's width gives the device pixels per CSS pixel. A `small` one is the panel's preview, at most 480 pixels across. */
+async function keepShot({ id, data, crop, small, youtube }) {
+  let blob
+  if (youtube) {
+    for (const name of ['maxresdefault', 'hqdefault', 'mqdefault']) {
+      try {
+        const r = await fetch(`https://i.ytimg.com/vi/${youtube}/${name}.jpg`, { signal: AbortSignal.timeout(4000) })
+        if (!r.ok) continue
+        const b = await r.blob()
+        const bmp = await createImageBitmap(b)
+        try {
+          // maxresdefault is missing for some videos and returns a 120x90 placeholder
+          if (bmp.width > 200) {
+            blob = b
+            break
+          }
+        } finally {
+          bmp.close()
+        }
+      } catch {}
+    }
+    if (!blob) throw new Error('No YouTube thumbnail')
+  } else {
+    blob = await (await fetch(data)).blob()
+  }
   if (crop) {
     const bmp = await createImageBitmap(blob)
     try {
@@ -386,7 +408,11 @@ async function run(rec, conn, got = null) {
     const download = sent || rec.mode === 'link' ? {} : { referer: refererOf(rec.draft, rec.urls?.[0] || rec.draft.src), userAgent: navigator.userAgent, ...(await cookiesFor(rec)) }
     // a Curio without the cookie jar refuses the whole call for it, and takes the header alone
     if (download.cookieJar && !(await takes(curio, conn, st.info?.version, 'item.add.fromUrls', 'cookieJar').catch(() => false))) delete download.cookieJar
-    const { op, params } = callFor(rec, sent, { ...download, onDuplicate })
+    const shot = rec.mode === 'link' && rec.draft.shot ? shots.get(rec.draft.shot) : null
+    const baseCall = callFor(rec, sent, { ...download, onDuplicate })
+    // Send the link's thumbnail inline when Curio accepts it so Curio stores it atomically without fetching a background link preview.
+    const inlineThumb = !!shot && (await takes(curio, conn, st.info?.version, baseCall.op, 'thumbnail').catch(() => false))
+    const { op, params } = inlineThumb ? callFor(rec, sent, { ...download, onDuplicate, thumbnail: await dataUrl(shot) }) : baseCall
     let answer
     try {
       answer = await whileBusy(() => curio.call(op, params), { onBusy: busy })
@@ -396,9 +422,8 @@ async function run(rec, conn, got = null) {
       return finish('failed', { message: e && e.message ? e.message : String(e), ...extra })
     }
     const o = outcome(answer)
-    // a link saved with the page's screenshot shows that, as Curio makes none without Link previews; Curio sizes it down
-    const shot = rec.mode === 'link' && rec.draft.shot ? shots.get(rec.draft.shot) : null
-    if (shot && o.ids?.length) await curio.item.setThumbnail({ library, ids: o.ids, data: await dataUrl(shot) }).catch((e) => console.error(e))
+    // Fallback for older Curio builds that don't accept `thumbnail` on add calls yet.
+    if (shot && !inlineThumb && o.ids?.length) await curio.item.setThumbnail({ library, ids: o.ids, data: await dataUrl(shot) }).catch((e) => console.error(e))
     finish(o.state, { ...o, via: op, ...extra })
   } catch (e) {
     finish('failed', { message: e && e.message ? e.message : String(e) })

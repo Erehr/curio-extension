@@ -228,10 +228,10 @@ async function command(name, tab) {
     const selectors = name === 'save-page' ? await fileSelectorsFor(pageUrl, tab.title || '') : []
     const raw = /^https?:/i.test(pageUrl) || /^file:/i.test(pageUrl) ? await askFrame(tab.id, 0, {}, 'page', selectors, 2000) : null
     const base = raw || directMediaDraft(tab) || fromInfo({}, tab)
-    // a page link takes a visible screenshot as its thumbnail; direct media and file-selector matches go as files
+    // a page link takes a YouTube video cover when available, else a visible screenshot as its thumbnail; direct media and file-selector matches go as files
     const needsShot = base.kind === 'page' || base.kind === 'link'
     const fresh = needsShot ? await chrome.tabs.get(tab.id).catch(() => null) : null
-    const shot = fresh?.active ? await grab(fresh, null, true) : null
+    const shot = needsShot ? (await grabYoutubePoster(base.src || pageUrl)) || (fresh?.active ? await grab(fresh, null, true) : null) : null
     const all = name === SAVE_PAGE_ALL ? await allOf() : undefined
     return start({ raw: base, tab, pageUrl, frameId: Number.isInteger(raw?.frameId) ? raw.frameId : 0, trigger: 'command', ask: !all, dest: all, shot: shot || undefined })
   }
@@ -315,6 +315,21 @@ async function grab(fresh, crop, quiet = false) {
     return null
   }
   const kept = await Promise.race([chrome.runtime.sendMessage({ type: M.shot, id, data, crop }).catch(() => false), new Promise((r) => setTimeout(() => r(false), 3000))])
+  return kept ? id : null
+}
+
+/** Fetches a YouTube video's cover poster into the sender's shot store, or null if none is available. */
+async function grabYoutubePoster(url) {
+  const youtube = cap.youtubeId(url)
+  if (!youtube) return null
+  const id = crypto.randomUUID()
+  try {
+    await ensureSender()
+  } catch (e) {
+    console.error(e)
+    return null
+  }
+  const kept = await Promise.race([chrome.runtime.sendMessage({ type: M.shot, id, youtube }).catch(() => false), new Promise((r) => setTimeout(() => r(false), 5000))])
   return kept ? id : null
 }
 
@@ -485,8 +500,12 @@ async function trigger({ ask = false, info, tab, trigger = 'menu' }) {
 async function start({ raw, tab, pageUrl, frameUrl = null, frameId = 0, ask = false, trigger, dest = undefined, shot = undefined }) {
   const checkOpts = frameUrl !== null ? { frameUrl } : undefined
   const draft = complete(C.checkDraft(raw, pageUrl, checkOpts), tab, checkOpts)
-  // the worker's own: a screenshot the sender holds
+  // the worker's own: a screenshot or YouTube video cover the sender holds
   if (shot) draft.shot = shot
+  else if ((draft.kind === 'page' || draft.kind === 'link') && draft.type !== 'file') {
+    const poster = await grabYoutubePoster(draft.src)
+    if (poster) draft.shot = poster
+  }
   const settings = await store.settings()
   const host = C.hostOf(pageUrl)
   const d = await store.dest()

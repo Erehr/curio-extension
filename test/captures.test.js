@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { make, advance, again, routeOf, callFor, outcome, keepFields, mergeTags } from '../lib/captures.js'
+import { make, advance, again, routeOf, callFor, outcome, keepFields, mergeTags, youtubeId } from '../lib/captures.js'
 
 const DRAFT = { kind: 'image', src: 'https://cdn.test/a.png', candidates: ['https://cdn.test/big/a.png', 'https://cdn.test/a.png'], inPage: false, pageUrl: 'https://site.test/post', pageTitle: 'Post', link: 'https://site.test/post', title: 'Sky', notes: 'from the page', tags: ['Sky'], rating: 4, fields: { artist: 'X' }, hints: {}, type: '' }
 const DEST = { library: 'lib-a', folders: [3, 4], tags: ['web', 'sky'] }
@@ -140,4 +140,27 @@ test('favorite and explicit flags pass through to add calls only when set', () =
   const plain = callFor(routed({ ...DRAFT, favorite: false, explicit: false }), null).params
   assert.equal('favorite' in plain, false)
   assert.equal('explicit' in plain, false)
+})
+
+test('inline thumbnail passes through on link and bookmark calls only', () => {
+  const thumb = 'data:image/jpeg;base64,/9j/4AAQ'
+  const link = callFor(routed({ ...DRAFT, kind: 'page', src: 'https://site.test/post', shot: 's1' }), null, { thumbnail: thumb })
+  assert.equal(link.op, 'item.add.fromUrls')
+  assert.equal(link.params.thumbnail, thumb)
+  const local = callFor(routed({ ...DRAFT, kind: 'link', src: 'http://localhost:3000/', shot: 's1' }), null, { thumbnail: thumb })
+  assert.equal(local.op, 'item.add.bookmark')
+  assert.equal(local.params.thumbnail, thumb)
+  const img = callFor(routed(DRAFT), null, { thumbnail: thumb })
+  assert.equal('thumbnail' in img.params, false)
+})
+
+test('youtubeId extracts video ids from all supported YouTube URL shapes', () => {
+  assert.equal(youtubeId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
+  assert.equal(youtubeId('https://www.youtube.com/watch?list=PL123&v=dQw4w9WgXcQ&t=42'), 'dQw4w9WgXcQ')
+  assert.equal(youtubeId('https://youtu.be/dQw4w9WgXcQ?si=abc'), 'dQw4w9WgXcQ')
+  assert.equal(youtubeId('https://www.youtube.com/shorts/dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
+  assert.equal(youtubeId('https://www.youtube.com/live/dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
+  assert.equal(youtubeId('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
+  assert.equal(youtubeId('https://www.youtube.com/@channel'), null)
+  assert.equal(youtubeId('https://www.reddit.com/r/ProductDesk/'), null)
 })

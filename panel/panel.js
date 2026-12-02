@@ -738,13 +738,14 @@ function setCapture(rec) {
   } else if (/^(blob|data):/i.test(d.src) || d.inPage) fallback(rec, preview)
   const caption = () => {
     const what = $('what')
-    const address = d.shot && d.kind !== 'page' ? `${S.menuShot} · ${d.pageTitle || d.pageUrl}` : d.kind === 'svg' || d.kind === 'canvas' ? `${d.kind === 'svg' ? 'SVG' : 'Canvas'} · ${d.pageTitle || d.pageUrl}` : d.src
+    const isShotFile = d.shot && d.kind !== 'page' && d.kind !== 'link'
+    const address = isShotFile ? `${S.menuShot} · ${d.pageTitle || d.pageUrl}` : d.kind === 'svg' || d.kind === 'canvas' ? `${d.kind === 'svg' ? 'SVG' : 'Canvas'} · ${d.pageTitle || d.pageUrl}` : d.src
     let host = ''
     try {
       host = /^https?:/i.test(d.src) ? new URL(d.src).host : ''
     } catch {}
     // the size once known, over the picture; the whole address on hover
-    what.textContent = meta.length ? meta.join(' · ') : (d.shot && d.kind !== 'page') || d.kind === 'svg' || d.kind === 'canvas' ? address : host || address
+    what.textContent = meta.length ? meta.join(' · ') : isShotFile || d.kind === 'svg' || d.kind === 'canvas' ? address : host || address
     what.title = address
     what.dataset.address = address
     what.hidden = false
