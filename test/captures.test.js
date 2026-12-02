@@ -90,7 +90,7 @@ test('a link saves as a bookmark without downloaders, while an unchecked page UR
   assert.equal('cookieJar' in params, false)
   const jar = [{ domain: '.site.test', path: '/', secure: true, expires: 1900000000, name: 'sid', value: '1' }]
   const withCookies = callFor(routed({ ...DRAFT, kind: 'link', src: 'https://site.test/watch', title: 'Watch' }), null, { referer: 'https://site.test/', cookies: 'sid=1', cookieJar: jar, userAgent: 'Browser/1' })
-  assert.deepEqual([withCookies.params.referer, withCookies.params.cookies, withCookies.params.cookieJar, withCookies.params.userAgent], ['https://site.test/', 'sid=1', jar, 'Browser/1'])
+  for (const k of ['referer', 'cookies', 'cookieJar', 'userAgent']) assert.equal(k in withCookies.params, false, `${k} is for downloads, and a link is saved without one`)
   const pageDl = make({ draft: { ...DRAFT, kind: 'page', src: 'https://www.reddit.com/r/test/comments/abc/', candidates: [], shot: 's1', type: 'file' }, dest: DEST, trigger: 'command' })
   const pageRoute = { ...pageDl, ...routeOf(pageDl, { isPrivate: PRIVATE, browser: true }) }
   assert.equal(pageRoute.via, 'url', 'unchecking Save as link on a page routes its URL to Curio downloaders rather than uploading the screenshot')

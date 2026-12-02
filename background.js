@@ -820,12 +820,12 @@ async function sendFromPanel(msg) {
 }
 
 /**
- * The cookies the browser would send opening a download or link address, for the sender to put in its call, never kept.
- * None while the setting is off, none for local bookmarks, and none for an address a page's attribute named on another site.
+ * The cookies the browser would send opening a download's address, for the sender to put in its call, never kept.
+ * None while the setting is off, none for a link, which Curio saves without opening it, and none for an address a page's attribute named on another site.
  */
 async function cookiesFor(msg) {
   const rec = await store.getCapture(String(msg.id))
-  if (!rec || rec.via === 'bookmark' || !(await store.settings()).cookies) return {}
+  if (!rec || rec.mode === 'link' || !(await store.settings()).cookies) return {}
   const d = rec.draft
   const url = rec.urls?.[0] || d.src
   const same = C.sameSite(url, d.pageUrl)
@@ -847,7 +847,7 @@ async function cookiesFor(msg) {
   const cookieJar = []
   let jarBytes = 0
   for (const c of [...parted, ...own]) {
-    const isNav = rec.mode === 'link' || d.kind === 'page' || d.kind === 'link'
+    const isNav = d.kind === 'page' || d.kind === 'link'
     if (!same && (c.sameSite === 'strict' || (!isNav && c.sameSite === 'lax'))) continue
     if (!seen.has(c.name)) {
       seen.add(c.name)

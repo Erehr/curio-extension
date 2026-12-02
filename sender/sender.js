@@ -383,7 +383,7 @@ async function run(rec, conn, got = null) {
     // a Curio that restarted since the first call forgot its requestId, so the bytes decide
     const onDuplicate = rec.called ? 'skip' : undefined
     // read now, never kept: they go in this call only
-    const download = sent || rec.via === 'bookmark' ? {} : { referer: refererOf(rec.draft, rec.urls?.[0] || rec.draft.src), userAgent: navigator.userAgent, ...(await cookiesFor(rec)) }
+    const download = sent || rec.mode === 'link' ? {} : { referer: refererOf(rec.draft, rec.urls?.[0] || rec.draft.src), userAgent: navigator.userAgent, ...(await cookiesFor(rec)) }
     // a Curio without the cookie jar refuses the whole call for it, and takes the header alone
     if (download.cookieJar && !(await takes(curio, conn, st.info?.version, 'item.add.fromUrls', 'cookieJar').catch(() => false))) delete download.cookieJar
     const { op, params } = callFor(rec, sent, { ...download, onDuplicate })
@@ -405,7 +405,7 @@ async function run(rec, conn, got = null) {
   }
 }
 
-/** The cookies for the download or link address, from the worker, where the setting allows it; this document has no chrome.cookies. */
+/** The cookies for the download's address, from the worker, where the setting allows it; this document has no chrome.cookies. */
 async function cookiesFor(rec) {
   const r = await chrome.runtime.sendMessage({ type: M.cookies, id: rec.id }).catch(() => null)
   const out = {}
