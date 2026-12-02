@@ -259,6 +259,28 @@
 
   const meta = (sel) => document.querySelector(sel)?.getAttribute('content') || ''
 
+  function stripAnchor(url) {
+    const s = String(url || '')
+    const i = s.indexOf('#')
+    if (i < 0) return s
+    // hash-routed SPAs (`#/path`, `#!path`) navigate in the fragment, unlike `#section` anchors
+    return /^#[/!]/.test(s.slice(i)) ? s : s.slice(0, i)
+  }
+
+  function initialDocumentUrl() {
+    try {
+      const nav = performance?.getEntriesByType?.('navigation')?.[0]?.name
+      if (typeof nav === 'string' && nav) return stripAnchor(nav)
+    } catch {}
+    return typeof location === 'object' && location?.href ? stripAnchor(location.href) : ''
+  }
+  const LOADED_URL = initialDocumentUrl()
+
+  /** True when the document is still at the URL its SSR `<head>` was served for (no client-side SPA navigation). */
+  C.headIsFresh = function (pageUrl, loadedUrl = LOADED_URL) {
+    return !loadedUrl || stripAnchor(pageUrl) === stripAnchor(loadedUrl)
+  }
+
   function sourceOf(el, kind) {
     if (kind === 'image' && el.tagName === 'IMG') {
       const img = /** @type {HTMLImageElement} */ (el)
@@ -314,7 +336,9 @@
     const info = opts.info || {}
     const pageUrl = location.href
     const top = window === window.top
-    const pageTitle = top ? meta('meta[property="og:title"]') || document.title : document.title
+    const headFresh = top && C.headIsFresh(pageUrl)
+    // Prefer live document.title over og:title: SPAs update <title> on client-side navigation while leaving SSR Open Graph tags stale.
+    const pageTitle = C.text(document.title, C.LIMITS.title) || (headFresh ? meta('meta[property="og:title"]') : '')
     const pageLevels = [...(document.body ? [attrsOf(document.body)] : []), ...(document.documentElement ? [attrsOf(document.documentElement)] : [])]
     const levels = el ? C.levelsOf(el) : pageLevels
     const h = C.cleanHints(C.rawHints(levels, C.metas(), opts.eagle), document.baseURI, pageUrl)
@@ -357,8 +381,8 @@
     else if (kind === 'link') title = h.title || C.text(el?.textContent, C.LIMITS.title) || el?.getAttribute('title') || C.titleOf({ url: src })
     else title = C.titleOf({ attr: h.title, alt: el?.getAttribute('alt') || '', title: el?.getAttribute('title') || '', aria: el?.getAttribute('aria-label') || '', caption: caption || '', url: src || shown, pageTitle })
     let notes = h.notes || ''
-    if (!notes && kind === 'page' && top) notes = C.text(meta('meta[property="og:description"]') || meta('meta[name="description"]'), C.LIMITS.notes, true)
-    if (kind === 'page' && top && !h.src) {
+    if (!notes && kind === 'page' && headFresh) notes = C.text(meta('meta[property="og:description"]') || meta('meta[name="description"]'), C.LIMITS.notes, true)
+    if (kind === 'page' && headFresh && !h.src) {
       const canon = document.querySelector('link[rel="canonical"]')?.getAttribute('href')
       const c = canon ? C.httpUrl(canon, document.baseURI) : ''
       if (c && C.sameSite(c, pageUrl)) src = c

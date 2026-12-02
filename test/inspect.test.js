@@ -33,3 +33,11 @@ test('addresses that look like files', () => {
   assert.equal(C.directMediaKind('https://x.test/track.flac'), 'audio')
   assert.equal(C.directMediaKind('https://x.test/post/12'), '')
 })
+
+test('headIsFresh detects client-side SPA navigation while ignoring section anchors', () => {
+  assert.equal(C.headIsFresh('https://www.reddit.com/', 'https://www.reddit.com/'), true)
+  assert.equal(C.headIsFresh('https://docs.test/guide#intro', 'https://docs.test/guide'), true)
+  assert.equal(C.headIsFresh('https://www.reddit.com/r/ProductDesk/comments/abc/post/', 'https://www.reddit.com/'), false)
+  assert.equal(C.headIsFresh('https://www.youtube.com/watch?v=bbbbbbbbbbb', 'https://www.youtube.com/watch?v=aaaaaaaaaaa'), false)
+  assert.equal(C.headIsFresh('https://spa.test/#/post/2', 'https://spa.test/#/post/1'), false)
+})
