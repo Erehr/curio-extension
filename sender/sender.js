@@ -6,7 +6,7 @@ import '../content/attrs.js'
 import { M, BYTES_PORT, fromExtension } from '../lib/messages.js'
 import { callFor, outcome, keepFields, MAX_BYTES, MAX_UPLOAD, MAX_HELD } from '../lib/captures.js'
 import { fileName } from '../lib/naming.js'
-import { state, client, whileBusy, upload } from '../lib/connection.js'
+import { state, client, takes, whileBusy, upload } from '../lib/connection.js'
 import { resolvePaths } from '../lib/destinations.js'
 import * as queue from '../lib/queue.js'
 import { S } from '../lib/strings.js'
@@ -384,6 +384,8 @@ async function run(rec, conn, got = null) {
     const onDuplicate = rec.called ? 'skip' : undefined
     // read now, never kept: they go in this call only
     const download = sent || rec.via === 'bookmark' ? {} : { referer: refererOf(rec.draft, rec.urls?.[0] || rec.draft.src), userAgent: navigator.userAgent, ...(await cookiesFor(rec)) }
+    // a Curio without the cookie jar refuses the whole call for it, and takes the header alone
+    if (download.cookieJar && !(await takes(curio, conn, st.info?.version, 'item.add.fromUrls', 'cookieJar').catch(() => false))) delete download.cookieJar
     const { op, params } = callFor(rec, sent, { ...download, onDuplicate })
     let answer
     try {
