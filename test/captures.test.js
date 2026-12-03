@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { make, advance, again, routeOf, callFor, outcome, keepFields, mergeTags, youtubeId } from '../lib/captures.js'
+import { make, advance, again, routeOf, callFor, outcome, keepFields, mergeTags, youtubeId, youtubeOembedUrl } from '../lib/captures.js'
 
 const DRAFT = { kind: 'image', src: 'https://cdn.test/a.png', candidates: ['https://cdn.test/big/a.png', 'https://cdn.test/a.png'], inPage: false, pageUrl: 'https://site.test/post', pageTitle: 'Post', link: 'https://site.test/post', title: 'Sky', notes: 'from the page', tags: ['Sky'], rating: 4, fields: { artist: 'X' }, hints: {}, type: '' }
 const DEST = { library: 'lib-a', folders: [3, 4], tags: ['web', 'sky'] }
@@ -163,4 +163,12 @@ test('youtubeId extracts video ids from all supported YouTube URL shapes', () =>
   assert.equal(youtubeId('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
   assert.equal(youtubeId('https://www.youtube.com/@channel'), null)
   assert.equal(youtubeId('https://www.reddit.com/r/ProductDesk/'), null)
+})
+
+test('youtubeOembedUrl normalizes video URLs to the public oEmbed endpoint', () => {
+  const expected = 'https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DdQw4w9WgXcQ&format=json'
+  assert.equal(youtubeOembedUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), expected)
+  assert.equal(youtubeOembedUrl('https://www.youtube.com/shorts/dQw4w9WgXcQ'), expected)
+  assert.equal(youtubeOembedUrl('https://youtu.be/dQw4w9WgXcQ?t=12'), expected)
+  assert.equal(youtubeOembedUrl('https://www.youtube.com/@channel'), null)
 })

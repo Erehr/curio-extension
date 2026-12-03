@@ -228,12 +228,14 @@ async function command(name, tab) {
     const selectors = name === 'save-page' ? await fileSelectorsFor(pageUrl, tab.title || '') : []
     const raw = /^https?:/i.test(pageUrl) || /^file:/i.test(pageUrl) ? await askFrame(tab.id, 0, {}, 'page', selectors, 2000) : null
     const base = raw || directMediaDraft(tab) || fromInfo({}, tab)
-    // a page link takes a YouTube video cover when available, else a visible screenshot as its thumbnail; direct media and file-selector matches go as files
+    // a page link takes a YouTube video cover and oEmbed title when available, else a visible screenshot as its thumbnail; direct media and file-selector matches go as files
     const needsShot = base.kind === 'page' || base.kind === 'link'
     const fresh = needsShot ? await chrome.tabs.get(tab.id).catch(() => null) : null
-    const shot = needsShot ? (await grabYoutubePoster(base.src || pageUrl)) || (fresh?.active ? await grab(fresh, null, true) : null) : null
+    const targetUrl = base.src || pageUrl
+    const [poster, ytTitle] = needsShot ? await Promise.all([grabYoutubePoster(targetUrl), base.type !== 'file' ? grabYoutubeTitle(targetUrl) : Promise.resolve(undefined)]) : [null, undefined]
+    const shot = needsShot ? poster || (fresh?.active ? await grab(fresh, null, true) : null) : null
     const all = name === SAVE_PAGE_ALL ? await allOf() : undefined
-    return start({ raw: base, tab, pageUrl, frameId: Number.isInteger(raw?.frameId) ? raw.frameId : 0, trigger: 'command', ask: !all, dest: all, shot: shot || undefined })
+    return start({ raw: base, tab, pageUrl, frameId: Number.isInteger(raw?.frameId) ? raw.frameId : 0, trigger: 'command', ask: !all, dest: all, shot: shot || undefined, ytTitle })
   }
   if (name === 'capture-visible') return shoot(tab, null)
   if (name === 'capture-region') return askCrop(tab)
@@ -331,6 +333,20 @@ async function grabYoutubePoster(url) {
   }
   const kept = await Promise.race([chrome.runtime.sendMessage({ type: M.shot, id, youtube }).catch(() => false), new Promise((r) => setTimeout(() => r(false), 5000))])
   return kept ? id : null
+}
+
+/** Fetches a YouTube video's clean title from its public oEmbed endpoint, avoiding SPA title lag and unread notification prefixes. */
+async function grabYoutubeTitle(url) {
+  const endpoint = cap.youtubeOembedUrl(url)
+  if (!endpoint) return null
+  try {
+    const r = await fetch(endpoint, { credentials: 'omit', signal: AbortSignal.timeout(3000) })
+    if (!r.ok) return null
+    const data = await r.json()
+    return C.text(data?.title, C.LIMITS.title) || null
+  } catch {
+    return null
+  }
 }
 
 /** A screenshot, saved like a picture from the page, through the form. */
@@ -497,14 +513,23 @@ async function trigger({ ask = false, info, tab, trigger = 'menu' }) {
  * A capture from a draft, checked against the tab's own address, then sent or asked about in the panel.
  * `dest` is a destination the person picked in the page (a folder of the drag card); it keeps its place and takes the rules' tags.
  */
-async function start({ raw, tab, pageUrl, frameUrl = null, frameId = 0, ask = false, trigger, dest = undefined, shot = undefined }) {
+async function start({ raw, tab, pageUrl, frameUrl = null, frameId = 0, ask = false, trigger, dest = undefined, shot = undefined, ytTitle = undefined }) {
   const checkOpts = frameUrl !== null ? { frameUrl } : undefined
   const draft = complete(C.checkDraft(raw, pageUrl, checkOpts), tab, checkOpts)
-  // the worker's own: a screenshot or YouTube video cover the sender holds
-  if (shot) draft.shot = shot
-  else if ((draft.kind === 'page' || draft.kind === 'link') && draft.type !== 'file') {
-    const poster = await grabYoutubePoster(draft.src)
+  // the worker's own: a screenshot or YouTube video cover the sender holds, plus YouTube's oEmbed title when available
+  const isYtLink = (draft.kind === 'page' || draft.kind === 'link') && draft.type !== 'file' && !!cap.youtubeId(draft.src)
+  let title = ytTitle
+  if (shot) {
+    draft.shot = shot
+    if (title === undefined && isYtLink) title = await grabYoutubeTitle(draft.src)
+  } else if (isYtLink) {
+    const [poster, fetchedTitle] = await Promise.all([grabYoutubePoster(draft.src), title === undefined ? grabYoutubeTitle(draft.src) : Promise.resolve(title)])
     if (poster) draft.shot = poster
+    title = fetchedTitle
+  }
+  if (title) {
+    draft.title = title
+    if (draft.kind === 'page' || draft.stream) draft.pageTitle = title
   }
   const settings = await store.settings()
   const host = C.hostOf(pageUrl)
