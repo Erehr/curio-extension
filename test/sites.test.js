@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { candidates } from '../lib/sites.js'
+import { candidates, hotlinkReferer, refererFor } from '../lib/sites.js'
 
 test('Next.js image optimiser addresses give their original first', () => {
   assert.deepEqual(candidates('https://shop.test/_next/image?url=%2Fimg%2Fa.png&w=640&q=75'), ['https://shop.test/img/a.png', 'https://shop.test/_next/image?url=%2Fimg%2Fa.png&w=640&q=75'])
@@ -43,4 +43,27 @@ test('other addresses are tried as they are, and nothing that isn\'t a web, blob
   assert.deepEqual(candidates('https://x.test/a.png'), ['https://x.test/a.png'])
   assert.deepEqual(candidates('blob:https://x.test/1'), ['blob:https://x.test/1'])
   assert.deepEqual(candidates('javascript:1'), [])
+})
+
+test('hotlinkReferer matches known anti-hotlink CDNs and refererFor applies fallback safely', async () => {
+  await import('../content/attrs.js')
+  const C = globalThis.CurioCompanion
+  assert.equal(hotlinkReferer('https://i.pximg.net/img-original/img/1_p0.png'), 'https://www.pixiv.net/')
+  assert.equal(hotlinkReferer('https://wx1.sinaimg.cn/large/abc.jpg'), 'https://weibo.com/')
+  assert.equal(hotlinkReferer('https://i0.hdslb.com/bfs/archive/abc.jpg'), 'https://www.bilibili.com/')
+  assert.equal(hotlinkReferer('https://example.com/a.jpg'), null)
+
+  // explicit data-curio-referer wins
+  assert.equal(refererFor('https://i.pximg.net/1.png', 'https://blog.test/p', 'https://custom.test/', C), 'https://custom.test/')
+  // direct CDN tab or empty pageUrl gets the required site Referer
+  assert.equal(refererFor('https://i.pximg.net/1.png', 'https://i.pximg.net/1.png', '', C), 'https://www.pixiv.net/')
+  assert.equal(refererFor('https://wx1.sinaimg.cn/large/a.jpg', '', '', C), 'https://weibo.com/')
+  // third-party embed of a hotlink CDN gets the CDN's required Referer
+  assert.equal(refererFor('https://i.pximg.net/1.png', 'https://aggregator.test/post', '', C), 'https://www.pixiv.net/')
+  // already on the CDN's own site keeps the page's origin
+  assert.equal(refererFor('https://i.pximg.net/1.png', 'https://www.pixiv.net/artworks/123', '', C), 'https://www.pixiv.net/')
+  // private page never leaks Referer to a public host
+  assert.equal(refererFor('https://cdn.test/a.png', 'http://127.0.0.1:8000/p', '', C), undefined)
+  // private page to same private host keeps Referer
+  assert.equal(refererFor('http://127.0.0.1:8000/hotlink.png', 'http://127.0.0.1:8000/page', '', C), 'http://127.0.0.1:8000/')
 })

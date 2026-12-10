@@ -42,10 +42,17 @@ async function start() {
     return el
   }
 
+  const sidebar = /** @type {any} */ (globalThis).browser?.sidebarAction
   if (chrome.sidePanel?.open) {
     item('layout-sidebar-right', S.popupPanel, () => {
       // the side panel opens only while this click still counts, so before anything is awaited
       if (tab?.windowId != null) chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {})
+      close()
+    })
+  } else if (sidebar?.open) {
+    item('layout-sidebar-right', S.popupSidebar, () => {
+      // Firefox's sidebarAction.open() also requires synchronous user-gesture invocation
+      sidebar.open().catch(() => {})
       close()
     })
   } else {

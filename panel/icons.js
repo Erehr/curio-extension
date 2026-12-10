@@ -59,6 +59,10 @@ export function icon(name, size = 16) {
   s.setAttribute('height', String(size))
   s.setAttribute('aria-hidden', 'true')
   s.classList.add('ico')
-  s.innerHTML = ICONS[name] || all?.[name] || ''
+  const body = ICONS[name] || all?.[name] || ''
+  if (body) {
+    const doc = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg">${body}</svg>`, 'image/svg+xml')
+    for (const node of [...doc.documentElement.childNodes]) s.append(document.importNode(node, true))
+  }
   return s
 }

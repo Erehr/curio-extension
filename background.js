@@ -7,13 +7,19 @@ import * as cap from './lib/captures.js'
 import * as dst from './lib/destinations.js'
 import * as Rules from './lib/rules.js'
 import { M, fromExtension } from './lib/messages.js'
-import { candidates as siteCandidates } from './lib/sites.js'
+import { candidates as siteCandidates, refererFor } from './lib/sites.js'
 import { client } from './lib/connection.js'
 import { S } from './lib/strings.js'
 import * as queue from './lib/queue.js'
+import { createSender } from './sender/engine.js'
 
 const C = /** @type {any} */ (globalThis).CurioCompanion
 const BASE = chrome.runtime.getURL('')
+const EXT_HOST = new URL(BASE).hostname
+const HAS_OFFSCREEN = !!chrome.offscreen?.createDocument
+const SIDEBAR = /** @type {any} */ (globalThis).browser?.sidebarAction || null
+const HAS_SIDE_PANEL = !!(chrome.sidePanel || SIDEBAR)
+const KEEP_ALIVE = 'curio-keepalive'
 /** The panel's window from outside; the panel corrects it to 560 × 540 inside. */
 const PANEL = { width: 576, height: 580 }
 const CONTEXTS = /** @type {chrome.contextMenus.ContextType[]} */ (['image', 'video', 'audio', 'link', 'page', 'selection', 'frame'])
@@ -29,20 +35,74 @@ chrome.runtime.onInstalled.addListener(async () => {
   await resumeQueue()
 })
 
+/** In-process sender on browsers without chrome.offscreen (Firefox MV3 event page). */
+const localSender = HAS_OFFSCREEN
+  ? null
+  : createSender({
+      report: (msg) => handleSenderReport(msg),
+      getCookies: (id) => cookiesFor({ id }),
+      onActivity: () => keepAlive(),
+    })
+
+let keepAliveTurn = Promise.resolve()
+
+/**
+ * Firefox ends an event page after 30 s without extension events, and a pending fetch doesn't count, so a send waiting on Curio or a kept screenshot would be lost.
+ * An alarm every 20 s is such an event: it runs while the sender works, and while a screenshot is younger than the five idle minutes Chromium keeps its sender for.
+ * Each change looks the alarm up rather than creating it again, since creating it again would put its next firing off.
+ */
+function keepAlive() {
+  if (!localSender) return Promise.resolve()
+  keepAliveTurn = keepAliveTurn.then(async () => {
+    const { working, lastShot } = localSender.activity()
+    const idle = (await store.settings()).senderIdle || 60000
+    const want = working || (lastShot > 0 && Date.now() - lastShot < 5 * idle)
+    const has = !!(await chrome.alarms.get(KEEP_ALIVE).catch(() => null))
+    if (want && !has) await chrome.alarms.create(KEEP_ALIVE, { periodInMinutes: 1 / 3 })
+    else if (!want && has) await chrome.alarms.clear(KEEP_ALIVE)
+  }).catch(() => {})
+  return keepAliveTurn
+}
+
+if (localSender) {
+  chrome.runtime.onConnect.addListener((port) => localSender.onConnect(port))
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm?.name !== KEEP_ALIVE) return
+    // an event page that was ended anyway starts empty: the queue it kept is taken up again
+    const resume = localSender.activity().working ? Promise.resolve() : resumeQueue()
+    resume.catch(() => {}).then(() => keepAlive())
+  })
+}
+
+function handleSenderReport(msg) {
+  if (msg.type === M.progress) runCaptureTurn(msg.id, () => onProgress(msg))
+  else if (msg.type === M.done) runCaptureTurn(msg.id, () => onDone(msg))
+  else if (msg.type === M.bytesRequest) relayBytes(msg)
+  else if (msg.type === M.launchTimeout) onLaunchTimeout(msg)
+}
+
+function sendToSender(msg) {
+  if (!localSender) return chrome.runtime.sendMessage(msg)
+  const res = localSender.handleMessage(msg)
+  if (!res.handled) return Promise.resolve(undefined)
+  if ('promise' in res && res.promise) return res.promise
+  return Promise.resolve('value' in res ? res.value : true)
+}
+
 /** Captures the queue kept through a restart or a reload: their records again, and the sender told to take them up. */
 async function resumeQueue() {
   const entries = await queue.all().catch(() => [])
-  if (!entries.length) return
+  if (!entries.length) return keepAlive()
   for (const e of entries) if (!(await store.getCapture(e.id))) await store.putCapture({ ...e.rec, state: 'waiting' })
   await ensureSender()
-  await chrome.runtime.sendMessage({ type: M.resume, conn: await store.conn() }).catch(() => {})
+  await sendToSender({ type: M.resume, conn: await store.conn() }).catch(() => {})
 }
 
 /** Options' Remove: out of the queue and the sender, and failed, so nothing waits for it. */
 async function removeQueued(ids) {
   for (const id of ids) {
     await queue.drop(id).catch(() => {})
-    chrome.runtime.sendMessage({ type: M.queueDrop, id }).catch(() => {})
+    sendToSender({ type: M.queueDrop, id }).catch(() => {})
     const rec = await store.getCapture(id)
     if (rec && rec.state === 'waiting') {
       const gone = cap.advance(rec, 'failed', { message: S.removed })
@@ -103,10 +163,16 @@ async function sideBehavior() {
   if (chrome.sidePanel) await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {})
 }
 
-/** Whether a visible side panel is open in that window (any, for null). Handles Vivaldi keeping closed panels loaded while hidden and reporting non-normal/missing windowIds. */
+/** Whether a visible side panel or Firefox sidebar is open in that window (any, for null). Handles Vivaldi keeping closed panels loaded while hidden and reporting non-normal/missing windowIds. */
 async function sideIn(windowId) {
+  if (SIDEBAR?.isOpen) {
+    if (windowId != null) return !!(await SIDEBAR.isOpen({ windowId }).catch(() => false))
+    const wins = await chrome.windows.getAll({ windowTypes: ['normal'] }).catch(() => [])
+    for (const w of wins) if (w.id != null && (await SIDEBAR.isOpen({ windowId: w.id }).catch(() => false))) return true
+    return false
+  }
   const states = (await chrome.storage.session.get('sideStates')).sideStates || {}
-  const open = await chrome.runtime.getContexts({ documentUrls: [SIDE_URL] }).catch(() => [])
+  const open = chrome.runtime.getContexts ? await chrome.runtime.getContexts({ documentUrls: [SIDE_URL] }).catch(() => []) : []
   const normals = new Set((await chrome.windows.getAll({ windowTypes: ['normal'] }).catch(() => [])).map((x) => x.id))
   const windowMatches = (w) => windowId == null || w == null || !normals.has(w) || w === windowId
   if (open.length) {
@@ -156,7 +222,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (changes.conn) {
     store.conn().then(async (conn) => {
-      const open = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] }).catch(() => [])
+      if (localSender) return sendToSender({ type: M.connChanged, conn }).catch(() => {})
+      const open = chrome.runtime.getContexts ? await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] }).catch(() => []) : []
       if (open.length) chrome.runtime.sendMessage({ type: M.connChanged, conn }).catch(() => {})
     }).catch(() => {})
   }
@@ -316,7 +383,7 @@ async function grab(fresh, crop, quiet = false) {
     console.error(e)
     return null
   }
-  const kept = await Promise.race([chrome.runtime.sendMessage({ type: M.shot, id, data, crop }).catch(() => false), new Promise((r) => setTimeout(() => r(false), 3000))])
+  const kept = await Promise.race([sendToSender({ type: M.shot, id, data, crop }).catch(() => false), new Promise((r) => setTimeout(() => r(false), 3000))])
   return kept ? id : null
 }
 
@@ -331,7 +398,7 @@ async function grabYoutubePoster(url) {
     console.error(e)
     return null
   }
-  const kept = await Promise.race([chrome.runtime.sendMessage({ type: M.shot, id, youtube }).catch(() => false), new Promise((r) => setTimeout(() => r(false), 5000))])
+  const kept = await Promise.race([sendToSender({ type: M.shot, id, youtube }).catch(() => false), new Promise((r) => setTimeout(() => r(false), 5000))])
   return kept ? id : null
 }
 
@@ -363,11 +430,18 @@ async function shoot(tab, crop) {
 
 /** The panel's own window, when one is open: the one place a capture opens outside the side panel. */
 async function panelWindow() {
-  const pages = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.TAB] }).catch(() => [])
-  for (const c of pages) {
-    if (!c.documentUrl?.startsWith(PANEL_URL) || c.documentUrl.includes('side=1') || c.windowId < 0) continue
-    const w = await chrome.windows.get(c.windowId).catch(() => null)
-    if (w?.type === 'popup') return w.id
+  if (chrome.runtime.getContexts && chrome.runtime.ContextType?.TAB) {
+    const pages = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.TAB] }).catch(() => [])
+    for (const c of pages) {
+      if (!c.documentUrl?.startsWith(PANEL_URL) || c.documentUrl.includes('side=1') || c.windowId < 0) continue
+      const w = await chrome.windows.get(c.windowId).catch(() => null)
+      if (w?.type === 'popup') return w.id
+    }
+    return null
+  }
+  const popups = await chrome.windows.getAll({ populate: true, windowTypes: ['popup'] }).catch(() => [])
+  for (const w of popups) {
+    if (w.id != null && w.tabs?.some((t) => t.url?.startsWith(PANEL_URL) && !t.url.includes('side=1'))) return w.id
   }
   return null
 }
@@ -557,7 +631,7 @@ async function previewOf(tab, id, box) {
   } catch {
     return
   }
-  ensureSender().then(() => chrome.runtime.sendMessage({ type: M.shot, id: 'thumb:' + id, data, crop: box, small: true })).catch(() => {})
+  ensureSender().then(() => sendToSender({ type: M.shot, id: 'thumb:' + id, data, crop: box, small: true })).catch(() => {})
 }
 
 /** The text of what the rules' selectors find in the frame the capture came from, as tags. */
@@ -629,20 +703,22 @@ async function where(rec) {
   return dst.label(rec.dest, libs, folders) || rec.dest.library
 }
 
-/** The Referer the page would have sent, set for the capture's own fetches only, through a session rule (S5). */
+/** The Referer the page (or a known hotlink CDN) expects, set for the capture's own fetches only, through a session rule (S5). */
 async function refererRule(rec) {
   const d = rec.draft
-  if (rec.via !== 'bytes' || d.inPage || !/^https?:/i.test(d.pageUrl)) return undefined
-  const hosts = [...new Set(d.candidates.filter((c) => /^https?:/i.test(c)).map((c) => C.hostOf(c)).filter(Boolean))]
+  if (rec.via !== 'bytes' || d.inPage) return undefined
+  const webUrls = d.candidates.filter((c) => /^https?:/i.test(c))
+  const hosts = [...new Set(webUrls.map((c) => C.hostOf(c)).filter(Boolean))]
   if (!hosts.length) return undefined
+  const value = refererFor(webUrls[0] || d.src, d.pageUrl, d.referer, C)
+  if (!value) return undefined
   const pageHost = C.hostOf(d.pageUrl)
-  if (C.isPrivateHost(pageHost) && hosts.some((h) => !C.isPrivateHost(h))) return undefined
-  const value = d.referer || new URL(d.pageUrl).origin + '/'
+  if (pageHost && C.isPrivateHost(pageHost) && hosts.some((h) => !C.isPrivateHost(h)) && value === new URL(d.pageUrl).origin + '/') return undefined
   const id = await store.nextRuleId()
   try {
     await chrome.declarativeNetRequest.updateSessionRules({
       removeRuleIds: [id],
-      addRules: [{ id, priority: 1, action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value }] }, condition: { requestDomains: hosts, initiatorDomains: [chrome.runtime.id], resourceTypes: ['xmlhttprequest', 'other'] } }],
+      addRules: [{ id, priority: 1, action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value }] }, condition: { requestDomains: hosts, initiatorDomains: [EXT_HOST], resourceTypes: ['xmlhttprequest', 'other'] } }],
     })
     return id
   } catch {
@@ -655,6 +731,7 @@ let senderTurn = Promise.resolve()
 let senderUsed = 0
 
 function ensureSender() {
+  if (!HAS_OFFSCREEN) return Promise.resolve()
   const go = async () => {
     senderUsed = Date.now()
     const open = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })
@@ -672,6 +749,7 @@ function ensureSender() {
 
 /** The sender has had nothing to do for `since` ms, and took its last screenshot `shot` ms ago: closed after the setting's minute, or five while a preview may still be asked for. */
 function senderIdle(since, shot) {
+  if (!HAS_OFFSCREEN) return
   const go = async () => {
     const idle = (await store.settings()).senderIdle || 60000
     if (since < idle || shot < 5 * idle || Date.now() - senderUsed < idle) return
@@ -700,7 +778,7 @@ async function dispatch(rec) {
   if (!['page', 'rule'].includes(rec.from)) await store.updateDest((d) => dst.remember(d, { ...rec.dest, tags: rec.dest.tags.filter((t) => !(rec.ruleTags || []).includes(t)) }, C.hostOf(rec.draft.pageUrl || '')))
   await show(rec, 'busy', S.sending(await where(rec)))
   await ensureSender()
-  const ok = await chrome.runtime.sendMessage({ type: M.send, capture: rec, conn: await store.conn() }).then(() => true, () => false)
+  const ok = await sendToSender({ type: M.send, capture: rec, conn: await store.conn() }).then(() => true, () => false)
   if (!ok) dropRule(rec)
 }
 
@@ -725,8 +803,8 @@ async function launch(tabId) {
   await ensureSender()
   const conn = await store.conn()
   // the queue first, so what it kept through a reload counts as held
-  await chrome.runtime.sendMessage({ type: M.resume, conn }).catch(() => {})
-  const held = await chrome.runtime.sendMessage({ type: M.held }).catch(() => [])
+  await sendToSender({ type: M.resume, conn }).catch(() => {})
+  const held = await sendToSender({ type: M.held }).catch(() => [])
   for (const rec of await store.allCaptures()) {
     if (rec.state !== 'waiting') continue
     if (Array.isArray(held) && held.includes(rec.id)) await show(rec, 'busy', S.starting, { page: true })
@@ -736,7 +814,7 @@ async function launch(tabId) {
       await show(lost, 'error', S.lost, { actions: [{ id: 'choose', label: S.choose }] })
     }
   }
-  await chrome.runtime.sendMessage({ type: M.launch, conn }).catch(() => {})
+  await sendToSender({ type: M.launch, conn }).catch(() => {})
 }
 
 const OPEN = 'curio://open?background=1'
@@ -869,11 +947,12 @@ async function sendFromPanel(msg) {
  */
 async function cookiesFor(msg) {
   const rec = await store.getCapture(String(msg.id))
-  if (!rec || rec.mode === 'link' || !(await store.settings()).cookies) return {}
+  const s = await store.settings()
+  if (!rec || rec.mode === 'link' || !s.cookies) return {}
   const d = rec.draft
   const url = rec.urls?.[0] || d.src
   const same = C.sameSite(url, d.pageUrl)
-  if (!/^https?:/i.test(url) || C.isPrivateHost(C.hostOf(url)) || (d.srcFromAttr && !same)) return {}
+  if (!/^https?:/i.test(url) || privateFor(s)(url) || (d.srcFromAttr && !same)) return {}
   let storeId
   if (rec.tabId != null) {
     const [tab, stores] = await Promise.all([chrome.tabs.get(rec.tabId).catch(() => null), chrome.cookies.getAllCookieStores().catch(() => [])])
@@ -955,8 +1034,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       store.settings().then(async (s) => {
         const ps = pageSettings(s, sender.tab?.url || '')
         if (!ps.on || !ps.drag) return false
-        // an open side panel takes the drop itself, so nothing comes over the page
-        if (chrome.sidePanel && (await sideIn(windowId))) {
+        // an open side panel or Firefox sidebar takes the drop itself, so nothing comes over the page
+        if (HAS_SIDE_PANEL && (await sideIn(windowId))) {
           sideDrags.set(windowId, { tabId, at: Date.now() })
           return 'none'
         }
@@ -975,6 +1054,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return true
   }
   switch (msg.type) {
+    case M.shotData: {
+      if (!localSender) return false
+      const res = localSender.handleMessage(msg)
+      if (!res.handled || !res.promise) return false
+      res.promise.then(reply, () => reply(null))
+      return true
+    }
     case M.progress:
       runCaptureTurn(msg.id, () => onProgress(msg))
       return false

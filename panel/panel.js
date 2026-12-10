@@ -1328,7 +1328,7 @@ function wire() {
   }
   // a left press beside the window, on the page's dimmed part, closes it
   if (framed) document.body.addEventListener('mousedown', (e) => e.button === 0 && e.target === document.body && leave())
-  chrome.storage.session.onChanged.addListener((changes) => changes.panelWant?.newValue && takeWant(changes.panelWant.newValue))
+  if (!framed && chrome.storage.session?.onChanged) chrome.storage.session.onChanged.addListener((changes) => changes.panelWant?.newValue && takeWant(changes.panelWant.newValue))
 }
 
 /** The framed panel goes: the page's dialog closes. */
@@ -1341,7 +1341,8 @@ const leave = () => parent.postMessage({ curio: 'close' }, '*')
 function granted() {
   return new Promise((ok) => {
     const onMessage = async (e) => {
-      if (e.source !== parent || !e.data || e.data.curio !== 'grant' || typeof e.data.secret !== 'string') return
+      // Firefox sets e.source to null for postMessage sent from a content script sandbox; the single-use secret is verified by the worker
+      if ((e.source && e.source !== parent) || !e.data || e.data.curio !== 'grant' || typeof e.data.secret !== 'string') return
       const g = await chrome.runtime.sendMessage({ type: M.frameGrant, secret: e.data.secret }).catch(() => null)
       if (!g || g.error) return
       removeEventListener('message', onMessage)
@@ -1416,7 +1417,7 @@ async function dragCard(grant) {
     else if (y > r.bottom - edge) list.scrollTop += 12
   }
   addEventListener('message', async (e) => {
-    if (e.source !== parent || !dragging || !e.data) return
+    if ((e.source && e.source !== parent) || !dragging || !e.data) return
     if (e.data.curio === 'point' && typeof e.data.x === 'number' && typeof e.data.y === 'number') {
       scroll(e.data.x, e.data.y)
       hit(e.data.x, e.data.y)
@@ -1469,7 +1470,7 @@ async function start() {
   // any site may frame this page: in a frame it works only as the worker's own, on a grant
   if (window !== window.top && !framed) return
   if (framed) {
-    if (location.ancestorOrigins.length !== 1) return
+    if (window.parent !== window.top || (location.ancestorOrigins && location.ancestorOrigins.length !== 1)) return
     grant = await granted()
     document.documentElement.classList.add('framed')
     applyZoom(grant.zoom)

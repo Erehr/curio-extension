@@ -61,7 +61,7 @@
   function elementAt(x, y) {
     let el = document.elementsFromPoint(x, y).find((e) => !C.isOurs(e)) || null
     for (let i = 0; el && i < 32; i++) {
-      const root = el.shadowRoot || chrome.dom?.openOrClosedShadowRoot?.(/** @type {HTMLElement} */ (el))
+      const root = el.shadowRoot || /** @type {any} */ (el).openOrClosedShadowRoot || chrome.dom?.openOrClosedShadowRoot?.(/** @type {HTMLElement} */ (el))
       const inner = root?.elementFromPoint(x, y)
       if (!inner || inner === el) break
       el = inner
@@ -129,11 +129,11 @@
       const y = Math.max(0, r.top)
       draft.box = { x, y, w: Math.min(innerWidth, r.right) - x, h: Math.min(innerHeight, r.bottom) - y, vw: innerWidth }
     }
-    let frameId = 0
+    let frameId = top ? 0 : undefined
     try {
-      frameId = chrome.runtime.getFrameId(window)
+      if (typeof chrome.runtime.getFrameId === 'function') frameId = chrome.runtime.getFrameId(window)
     } catch {}
-    return { ...draft, frameId }
+    return frameId != null ? { ...draft, frameId } : draft
   }
   /** The draft of an element the page's own gestures found (collect.js). */
   C.draftFrom = draftFrom

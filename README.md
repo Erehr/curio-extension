@@ -1,12 +1,12 @@
 <div align="center">
   <img src=".github/logo.svg" alt="Curio logo" width="76" height="76" />
   <h1>Send to Curio</h1>
-  <p><strong>Browser extension for Chrome, Edge, and Chromium browsers.</strong><br />Save pictures, video, audio, files, web links, and screenshots straight into any Curio library — open, background, or queued offline.</p>
+  <p><strong>Browser extension for Chrome, Edge, Chromium, and Firefox.</strong><br />Save pictures, video, audio, files, web links, and screenshots straight into any Curio library — open, background, or queued offline.</p>
 
   <p>
     <img src="https://img.shields.io/badge/license-GPL--3.0-3B9160?style=flat-square" alt="License: GNU GPL v3" />
     <img src="https://img.shields.io/badge/manifest-MV3-2b2f36?style=flat-square" alt="Manifest V3" />
-    <img src="https://img.shields.io/badge/browsers-Chrome%20%7C%20Edge%20%7C%20Chromium-2b2f36?style=flat-square" alt="Chromium browsers" />
+    <img src="https://img.shields.io/badge/browsers-Chrome%20%7C%20Edge%20%7C%20Firefox-2b2f36?style=flat-square" alt="Chrome, Edge, and Firefox" />
     <img src="https://img.shields.io/badge/privacy-local%20loopback%20only-3B9160?style=flat-square" alt="Local loopback only" />
   </p>
 
@@ -30,7 +30,7 @@
 - **Local loopback only**: *Send to Curio* talks exclusively to [**Curio**](https://github.com/Erehr/curio) running on `127.0.0.1` through Curio's [local HTTP API](https://erehr.github.io/curio/api/) — no external servers, no accounts, and no telemetry.
 - **Origin-pinned pairing**: Connecting generates an API token pinned specifically to this extension's origin, visible and revocable at any time under Curio's **Settings › API**.
 - **Opt-in authenticated downloads**: Site cookies are disabled by default. When *Send the site's cookies with a download* is enabled, cookies for that exact host are passed in the single download call and never persisted by the extension or Curio.
-- **Strict page isolation**: Content scripts never see the API token and cannot call Curio directly; real user gestures (`isTrusted`) are verified before acting, and web pages cannot force fetches against local or LAN addresses.
+- **Strict page isolation**: Content scripts cannot call Curio directly; real user gestures (`isTrusted`) are verified before acting, and web pages cannot force fetches against local or LAN addresses.
 
 ---
 
@@ -63,11 +63,24 @@
 
 ## Installation and Pairing
 
-1. Open `chrome://extensions` (or `edge://extensions`), enable **Developer mode**, click **Load unpacked**, and select this folder.
-   - The manifest's `key` pins the unpacked extension ID to `chfhdgecmnomfokannimcbbjgghdmejg` so tokens stay paired across reloads and Chromium profiles.
-2. Open **Options** from the extension toolbar menu, verify the API port (`41733` by default), and click **Connect**.
-3. Curio displays a pairing confirmation dialog with a verification code. Confirm the code matches and choose which libraries the extension may access.
-   - Curio issues an origin-pinned token with `library.read`, `metadata.read`, `metadata.write`, `organize`, and `files.write`.
+### Chrome, Edge, and Chromium
+
+1. Download and extract `send-to-curio-<version>.zip` from Releases (or use this repository folder directly).
+2. Open `chrome://extensions` (or `edge://extensions`), enable **Developer mode**, click **Load unpacked**, and select the folder containing `manifest.json`.
+   - The manifest's `key` pins the unpacked extension ID to `jdgbljijjeomaehnjeelfehggfhbhbld` so tokens stay paired across reloads and Chromium profiles.
+   - Where a release includes a `.crx` package, Chromium browsers or enterprise policies that permit local CRX3 installs can load it directly.
+
+### Firefox (142+)
+
+- **Signed `.xpi` (standard Release Firefox)**: Download `send-to-curio-firefox-<version>-signed.xpi` from Releases, open `about:addons`, click the gear icon, and select **Install Add-on From File…**.
+- **Unsigned `.xpi` (Developer Edition, Nightly, ESR, or forks)**: Install `send-to-curio-firefox-<version>.xpi` from `about:addons` with `xpinstall.signatures.required` disabled.
+- **Temporary install (development)**: Extract `send-to-curio-firefox-<version>.zip` (or build `target/send-to-curio-firefox-<version>`), open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select `manifest.json`.
+
+### Pairing with Curio
+
+1. Open **Options** from the extension toolbar menu, verify the API port (`41733` by default), and click **Connect**.
+2. Curio displays a pairing confirmation dialog with a verification code. Confirm the code matches and choose which libraries the extension may access.
+   - Curio issues an origin-pinned token (`chrome-extension://` or `moz-extension://<UUID>`) with `library.read`, `metadata.read`, `metadata.write`, `organize`, and `files.write`.
    - Alternatively, click **Other ways** to paste a manually created token from Curio's **Settings › API**.
 
 ---
@@ -157,32 +170,38 @@ for (const img of document.querySelectorAll('article img')) {
 ## Development
 
 <details>
-<summary>Architecture, packaging, tests, and Firefox status</summary>
+<summary>Architecture, packaging, signing, and tests</summary>
 
 ### Architecture
 
 | Component | Role |
 |---|---|
-| `content/` | Runs in every page/frame: tracks right-clicked targets, inspects DOM/attributes, renders toast notes, drop zones, screenshot cropper, and closed-shadow-root panel host, and reads `blob:`/canvas/SVG bytes. Never sees tokens or calls Curio. |
-| `background.js` | MV3 service worker: context menus, capture state (`storage.session`), destination tracking, and short-lived coordination. |
-| `sender/` | Offscreen document: handles long-running browser fetches, screenshot cropping, Curio uploads/API calls, and the IndexedDB offline queue (`lib/queue.js`). |
+| `content/` | Runs in every page/frame: tracks right-clicked targets, inspects DOM/attributes, renders toast notes, drop zones, screenshot cropper, and closed-shadow-root panel host, and reads `blob:`/canvas/SVG bytes. Never calls Curio. |
+| `background.js` | MV3 service worker (Chromium) or DOM event page (Firefox): context menus, capture state (`storage.session`), destination tracking, DNR Referer rules, and short-lived coordination. |
+| `sender/` | Shared sender engine (`engine.js`) handling browser fetches, screenshot cropping, Curio uploads/API calls, and the IndexedDB offline queue (`lib/queue.js`). Hosted in an offscreen document (`sender.html` / `sender.js`) on Chromium and in-process in the event page on Firefox. |
 | `launch/` | Hidden frame triggering `curio://` background launch only with a 5-second worker-issued tab grant. |
 | `popup/` | Toolbar button menu and quick toggles. |
-| `panel/`, `options/` | Extension UI pages (shared panel running in-page `?frame=1`, side panel `?side=1`, or standalone popup window). |
-| `lib/` | Shared storage, API connection, capture states, destinations, site rules, and copy. |
+| `panel/`, `options/` | Extension UI pages (shared panel running in-page `?frame=1`, Chromium side panel / Firefox sidebar `?side=1`, or standalone popup window). |
+| `lib/` | Shared storage, API connection, capture states, destinations, site rules, hotlink Referer fallbacks, and copy. |
 
-### Packaging & Tests
+### Packaging, Signing & Tests
 
-Tests and tooling expect Curio's app checkout at `../app` (override with `CURIO_APP`):
-
-- `npm test` — Runs unit tests in `test/` and checks that `curio.js` matches Curio's client.
-- `node tools/ext-pack.mjs` — Builds `target/send-to-curio-<version>.zip` and an unpacked copy (`--store` omits `manifest.json`'s `key` for store publishing).
-- `node tools/ext.mjs` — Runs browser integration fixtures (`test/pages/`) against Curio's sandbox (`--chrome`, `--show`, `--only collect --scale 2`).
+- `npm test` — Runs unit tests in `test/` (including Firefox manifest transform, hotlink Referer fallbacks, ZIP determinism, and CRX3 packing).
+- `npm run pack` (`node tools/ext-pack.mjs`) — Builds both Chrome (`target/send-to-curio-<version>.zip` + unpacked dir) and Firefox (`target/send-to-curio-firefox-<version>.zip`, unsigned `.xpi`, and unpacked dir).
+  - `--target chrome|firefox` builds a single browser.
+  - `--store` omits `manifest.json`'s `key` from Chrome's zip for store submission.
+  - `--crx <pem>` (or `CHROME_CRX_KEY` env var) also packs a signed CRX3 archive (`target/send-to-curio-<version>.crx`), verifying that the private key matches `manifest.json`'s `key`.
+- `npm run sign:firefox` — Signs the packed Firefox build via Mozilla AMO's unlisted (self-hosted) channel using `web-ext` (`AMO_JWT_ISSUER` / `AMO_JWT_SECRET` env vars or hidden prompts).
+- `npm run test:firefox` (`node tools/ext-firefox.mjs`) — Runs live end-to-end verification in Firefox via WebDriver BiDi.
+- `node tools/ext.mjs` — Runs Chromium browser integration fixtures (`test/pages/`) against Curio's sandbox (`--chrome`, `--show`, `--only collect --scale 2`).
 - `node tools/ext-icons.mjs` — Regenerates `panel/tabler.json` from Curio's Tabler icon set.
 
-### Firefox Status
+### GitHub Actions Release Secrets (Optional)
 
-Not built yet. Moving to Firefox MV3 requires adapting the offscreen document to a DOM event page, `side_panel` to `sidebar_action`, and `browser_specific_settings.gecko.id` (Curio's pairing already accepts `moz-extension://<UUID>` origins).
+The tag release workflow (`.github/workflows/release.yml`) always builds and attaches Chrome `.zip`, Firefox `.zip`, Firefox unsigned `.xpi`, and `SHA256SUMS.txt`, and runs `web-ext lint`. Configure optional repository secrets to add signed packages automatically on `v*` tags:
+
+- `AMO_JWT_ISSUER` + `AMO_JWT_SECRET` — Signs the Firefox build via AMO unlisted channel and attaches `send-to-curio-firefox-<version>-signed.xpi`.
+- `CHROME_CRX_KEY` — RSA private key (PEM) matching `manifest.json`'s `key`; attaches `send-to-curio-<version>.crx`.
 
 </details>
 

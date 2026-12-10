@@ -1,5 +1,6 @@
-# The extension packed by tools/ext-pack.mjs, from a tag (v*) or by hand: send-to-curio-<version>.zip, which keeps the manifest's key, so an unpacked install keeps the id Curio paired with.
-# A tag must be manifest.json's version, and drafts its GitHub release with notes from the typed commit titles since the previous tag.
+# Packs Send to Curio for Chrome/Chromium and Firefox from a tag (v*) or by hand:
+# - Chrome/Chromium: send-to-curio-<version>.zip (keeps manifest.json's key so unpacked installs keep their paired id), plus .crx when CHROME_CRX_KEY secret is configured.
+# - Firefox: send-to-curio-firefox-<version>.zip and unsigned .xpi, plus AMO unlisted signed .xpi on tag releases when AMO_JWT_ISSUER and AMO_JWT_SECRET secrets are configured.
 name: release
 
 on:
@@ -31,13 +32,45 @@ jobs:
       - name: Tests
         run: npm test
 
-      - name: Pack
+      - name: Pack Chrome and Firefox
+        env:
+          CHROME_CRX_KEY: ${{ secrets.CHROME_CRX_KEY }}
         run: node tools/ext-pack.mjs
+
+      - name: Lint Firefox build (web-ext)
+        run: |
+          v=$(node -p "require('./manifest.json').version")
+          npx --yes web-ext@10.8.0 lint --source-dir "target/send-to-curio-firefox-$v"
+
+      - name: Sign Firefox XPI via AMO (unlisted)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "AMO_JWT_ISSUER / AMO_JWT_SECRET not configured; skipping Mozilla signing (unsigned .xpi will be attached)."
+            exit 0
+          fi
+          node tools/ext-firefox-sign.mjs
+
+      - name: Checksums
+        run: |
+          cd target
+          for f in *.zip *.xpi *.crx; do
+            [ -f "$f" ] || continue
+            sha256sum "$f" >> SHA256SUMS.txt
+          done
+          cat SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v7
         with:
           name: send-to-curio
-          path: target/*.zip
+          path: |
+            target/*.zip
+            target/*.xpi
+            target/*.crx
+            target/SHA256SUMS.txt
 
       # the typed commit titles since the previous tag (feat: ..., fix: ...), grouped by type
       - name: Release notes
@@ -48,6 +81,8 @@ jobs:
           node - "$prev" <<'EOF'
           const fs = require('fs')
           const prev = process.argv[2]
+          const hasSignedXpi = fs.readdirSync('target').some((n) => n.endsWith('-signed.xpi'))
+          const hasCrx = fs.readdirSync('target').some((n) => n.endsWith('.crx'))
           const groups = [['break', 'Breaking changes'], ['security', 'Security'], ['feat', 'New'], ['change', 'Changed'], ['fix', 'Fixed'], ['perf', 'Performance'], ['remove', 'Removed']]
           const internal = new Set(['docs', 'test', 'build', 'refactor', 'chore', 'ci', 'style'])
           const found = Object.fromEntries(groups.map(([t]) => [t, []]))
@@ -61,7 +96,15 @@ jobs:
           for (const [t, heading] of groups) if (found[t].length) notes += `## ${heading}\n\n${found[t].map((s) => `- ${s}`).join('\n')}\n\n`
           if (other.length) notes += `## Other\n\n${other.map((s) => `- ${s}`).join('\n')}\n\n`
           if (!notes) notes = prev ? 'Maintenance release.\n\n' : 'First release.\n\n'
-          notes += 'Unzip and load the folder in `chrome://extensions` (or `edge://extensions`) with Developer mode on: Load unpacked.\n'
+          notes += '## Install\n\n'
+          notes += '- **Chrome / Edge / Chromium**: Unzip `send-to-curio-<version>.zip`, open `chrome://extensions` (or `edge://extensions`), turn on **Developer mode**, and click **Load unpacked**.'
+          if (hasCrx) notes += ' A signed `.crx` is also attached for Chromium browsers and policies that accept local CRX3 installs.'
+          notes += '\n'
+          if (hasSignedXpi) {
+            notes += '- **Firefox**: Download `send-to-curio-firefox-<version>-signed.xpi`, open `about:addons`, click the gear menu, and choose **Install Add-on From File…**.\n'
+          } else {
+            notes += '- **Firefox (Developer Edition / Nightly / ESR / forks)**: Install `send-to-curio-firefox-<version>.xpi` via `about:addons` (with `xpinstall.signatures.required` off). On standard Release Firefox, unzip `send-to-curio-firefox-<version>.zip` and load `manifest.json` temporarily via `about:debugging#/runtime/this-firefox`.\n'
+          }
           fs.writeFileSync('notes.md', notes)
           EOF
           cat notes.md
@@ -72,4 +115,8 @@ jobs:
         with:
           draft: true
           body_path: notes.md
-          files: target/*.zip
+          files: |
+            target/*.zip
+            target/*.xpi
+            target/*.crx
+            target/SHA256SUMS.txt

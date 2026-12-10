@@ -1,16 +1,31 @@
-// Packs the extension for handing out: every shipped file and the licence, as target/send-to-curio-<version>.zip, with the same tree beside it to load unpacked.
-// --store leaves out the manifest's `key`, since a store gives the extension an id of its own; the tree beside keeps it, so tools/ext.mjs --ext can run against it.
+// Packs the extension for Chrome/Chromium and Firefox: every shipped file and the licence, into target/.
+// Chrome:  target/send-to-curio-<version>.zip (+ unpacked dir; --store omits manifest.json's key; --crx <pem> or CHROME_CRX_KEY also builds .crx).
+// Firefox: target/send-to-curio-firefox-<version>.zip, .xpi (unsigned) and unpacked dir (with Firefox MV3 manifest).
+// Pass --target chrome or --target firefox to build a single target.
 import fs from 'node:fs'
 import path from 'node:path'
-import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
+import { buildZip, buildCrx3, firefoxManifest } from './pack-lib.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SRC = ROOT
 const OUT = path.join(ROOT, 'target')
 // tests, store texts, tools, this repository's own files and the editor's module flag never ship
-const LEAVE = new Set(['test', 'store', 'tools', 'target', 'node_modules', 'package.json', 'README.md', 'LICENSE'])
-const store = process.argv.includes('--store')
+const LEAVE = new Set(['test', 'store', 'tools', 'target', 'node_modules', 'package.json', 'package-lock.json', 'README.md', 'LICENSE', 'CHANGELOG.md'])
+// Chrome-only offscreen document files omitted from the Firefox package
+const CHROME_ONLY = new Set(['sender/sender.html', 'sender/sender.js'])
+
+const argv = process.argv.slice(2)
+const store = argv.includes('--store')
+const targetIdx = argv.indexOf('--target')
+const onlyTarget = targetIdx >= 0 ? argv[targetIdx + 1] : null
+const crxIdx = argv.indexOf('--crx')
+const crxArg = crxIdx >= 0 ? argv[crxIdx + 1] : null
+
+if (onlyTarget && !['chrome', 'firefox'].includes(onlyTarget)) {
+  console.error(`Unknown --target ${onlyTarget} (expected chrome or firefox)`)
+  process.exit(1)
+}
 
 function walk(dir, rel = '') {
   const out = []
@@ -23,103 +38,96 @@ function walk(dir, rel = '') {
   return out
 }
 
-const manifestText = fs.readFileSync(path.join(SRC, 'manifest.json'), 'utf8')
-const manifest = JSON.parse(manifestText)
-const files = walk(SRC).map((name) => ({ name, data: fs.readFileSync(path.join(SRC, name)) }))
-files.push({ name: 'LICENSE', data: fs.readFileSync(path.join(ROOT, 'LICENSE')) })
-
-// everything the manifest names is there, and the script registered at run time too
-const named = [
-  ...Object.values(manifest.icons || {}),
-  ...Object.values(manifest.action?.default_icon || {}),
-  manifest.background?.service_worker,
-  manifest.options_ui?.page,
-  manifest.action?.default_popup,
-  manifest.side_panel?.default_path,
-  ...(manifest.content_scripts || []).flatMap((c) => [...(c.js || []), ...(c.css || [])]),
-  ...(manifest.web_accessible_resources || []).flatMap((w) => w.resources),
-  'content/hover.js',
-  'sender/sender.html',
-].filter(Boolean).map((p) => p.split('?')[0])
-const have = new Set(files.map((f) => f.name))
-const missing = named.filter((p) => !have.has(p))
-if (missing.length) {
-  console.error('missing from the package: ' + missing.join(', '))
-  process.exit(1)
+function assertComplete(manifest, files, extra) {
+  const named = [
+    ...Object.values(manifest.icons || {}),
+    ...Object.values(manifest.action?.default_icon || {}),
+    ...Object.values(manifest.sidebar_action?.default_icon || {}),
+    manifest.background?.service_worker,
+    ...(manifest.background?.scripts || []),
+    manifest.options_ui?.page,
+    manifest.action?.default_popup,
+    manifest.side_panel?.default_path,
+    manifest.sidebar_action?.default_panel,
+    ...(manifest.content_scripts || []).flatMap((c) => [...(c.js || []), ...(c.css || [])]),
+    ...(manifest.web_accessible_resources || []).flatMap((w) => w.resources),
+    ...extra,
+  ].filter(Boolean).map((p) => p.split('?')[0])
+  const have = new Set(files.map((f) => f.name))
+  const missing = named.filter((p) => !have.has(p))
+  if (missing.length) {
+    console.error('missing from the package: ' + missing.join(', '))
+    process.exit(1)
+  }
 }
 
-const base = `send-to-curio-${manifest.version}`
-const dir = path.join(OUT, base)
-fs.rmSync(dir, { recursive: true, force: true })
-for (const f of files) {
-  fs.mkdirSync(path.dirname(path.join(dir, f.name)), { recursive: true })
-  fs.writeFileSync(path.join(dir, f.name), f.data)
+function writeUnpacked(dir, files) {
+  fs.rmSync(dir, { recursive: true, force: true })
+  for (const f of files) {
+    fs.mkdirSync(path.dirname(path.join(dir, f.name)), { recursive: true })
+    fs.writeFileSync(path.join(dir, f.name), f.data)
+  }
 }
 
-if (store) {
-  delete manifest.key
-  const i = files.findIndex((f) => f.name === 'manifest.json')
-  files[i] = { name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2) + '\n') }
+function readCrxKey() {
+  if (crxArg) return fs.readFileSync(path.resolve(crxArg), 'utf8')
+  const env = process.env.CHROME_CRX_KEY?.trim()
+  if (!env) return null
+  if (env.includes('-----BEGIN')) return env
+  if (fs.existsSync(env)) return fs.readFileSync(env, 'utf8')
+  throw new Error('CHROME_CRX_KEY is neither PEM text nor an existing file path')
 }
 
-const CRC = new Uint32Array(256).map((_, n) => {
-  let c = n
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-  return c >>> 0
-})
-function crc32(buf) {
-  let c = 0xffffffff
-  for (const b of buf) c = CRC[(c ^ b) & 0xff] ^ (c >>> 8)
-  return (c ^ 0xffffffff) >>> 0
+const chromeManifest = JSON.parse(fs.readFileSync(path.join(SRC, 'manifest.json'), 'utf8'))
+const baseFiles = walk(SRC).map((name) => ({ name, data: fs.readFileSync(path.join(SRC, name)) }))
+baseFiles.push({ name: 'LICENSE', data: fs.readFileSync(path.join(ROOT, 'LICENSE')) })
+fs.mkdirSync(OUT, { recursive: true })
+
+if (!onlyTarget || onlyTarget === 'chrome') {
+  const files = baseFiles.map((f) => ({ ...f }))
+  assertComplete(chromeManifest, files, ['content/hover.js', 'sender/sender.html', 'sender/sender.js', 'sender/engine.js'])
+  const base = `send-to-curio-${chromeManifest.version}`
+  const dir = path.join(OUT, base)
+  writeUnpacked(dir, files)
+
+  const zipFiles = files.map((f) => ({ ...f }))
+  if (store) {
+    const storeManifest = structuredClone(chromeManifest)
+    delete storeManifest.key
+    const i = zipFiles.findIndex((f) => f.name === 'manifest.json')
+    zipFiles[i] = { name: 'manifest.json', data: Buffer.from(JSON.stringify(storeManifest, null, 2) + '\n') }
+  }
+  const zipBuf = buildZip(zipFiles)
+  const zip = path.join(OUT, `${base}${store ? '-store' : ''}.zip`)
+  fs.writeFileSync(zip, zipBuf)
+  console.log(`chrome:  ${zipFiles.length} files, ${Math.round(zipBuf.length / 1024)} KB: ${path.relative(ROOT, zip)}`)
+  console.log(`         unpacked: ${path.relative(ROOT, dir)}`)
+
+  const pem = readCrxKey()
+  if (pem) {
+    // CRX3 derives the extension id from the signing key; verify it matches manifest.json's `key` unless --store omitted it
+    const { crx, id } = buildCrx3(zipBuf, pem, store ? undefined : chromeManifest.key)
+    const crxPath = path.join(OUT, `${base}.crx`)
+    fs.writeFileSync(crxPath, crx)
+    console.log(`         crx3 (${id}), ${Math.round(crx.length / 1024)} KB: ${path.relative(ROOT, crxPath)}`)
+  }
 }
 
-// a fixed date, so the same files make the same zip
-const DOS_TIME = 0
-const DOS_DATE = (1 << 5) | 1
-const locals = []
-const central = []
-let offset = 0
-for (const f of files) {
-  const name = Buffer.from(f.name, 'utf8')
-  const packed = zlib.deflateRawSync(f.data, { level: 9 })
-  const crc = crc32(f.data)
-  const local = Buffer.alloc(30)
-  local.writeUInt32LE(0x04034b50, 0)
-  local.writeUInt16LE(20, 4)
-  local.writeUInt16LE(0x0800, 6)
-  local.writeUInt16LE(8, 8)
-  local.writeUInt16LE(DOS_TIME, 10)
-  local.writeUInt16LE(DOS_DATE, 12)
-  local.writeUInt32LE(crc, 14)
-  local.writeUInt32LE(packed.length, 18)
-  local.writeUInt32LE(f.data.length, 22)
-  local.writeUInt16LE(name.length, 26)
-  local.writeUInt16LE(0, 28)
-  locals.push(local, name, packed)
-  const entry = Buffer.alloc(46)
-  entry.writeUInt32LE(0x02014b50, 0)
-  entry.writeUInt16LE(20, 4)
-  entry.writeUInt16LE(20, 6)
-  entry.writeUInt16LE(0x0800, 8)
-  entry.writeUInt16LE(8, 10)
-  entry.writeUInt16LE(DOS_TIME, 12)
-  entry.writeUInt16LE(DOS_DATE, 14)
-  entry.writeUInt32LE(crc, 16)
-  entry.writeUInt32LE(packed.length, 20)
-  entry.writeUInt32LE(f.data.length, 24)
-  entry.writeUInt16LE(name.length, 28)
-  entry.writeUInt32LE(offset, 42)
-  central.push(entry, name)
-  offset += local.length + name.length + packed.length
+if (!onlyTarget || onlyTarget === 'firefox') {
+  const fxManifest = firefoxManifest(chromeManifest)
+  const files = baseFiles
+    .filter((f) => !CHROME_ONLY.has(f.name))
+    .map((f) => (f.name === 'manifest.json' ? { name: 'manifest.json', data: Buffer.from(JSON.stringify(fxManifest, null, 2) + '\n') } : { ...f }))
+  assertComplete(fxManifest, files, ['content/hover.js', 'sender/engine.js'])
+  const base = `send-to-curio-firefox-${fxManifest.version}`
+  const dir = path.join(OUT, base)
+  writeUnpacked(dir, files)
+
+  const zipBuf = buildZip(files)
+  const zip = path.join(OUT, `${base}.zip`)
+  const xpi = path.join(OUT, `${base}.xpi`)
+  fs.writeFileSync(zip, zipBuf)
+  fs.writeFileSync(xpi, zipBuf)
+  console.log(`firefox: ${files.length} files, ${Math.round(zipBuf.length / 1024)} KB: ${path.relative(ROOT, zip)} + ${path.relative(ROOT, xpi)}`)
+  console.log(`         unpacked: ${path.relative(ROOT, dir)}`)
 }
-const centralSize = central.reduce((n, b) => n + b.length, 0)
-const end = Buffer.alloc(22)
-end.writeUInt32LE(0x06054b50, 0)
-end.writeUInt16LE(files.length, 8)
-end.writeUInt16LE(files.length, 10)
-end.writeUInt32LE(centralSize, 12)
-end.writeUInt32LE(offset, 16)
-const zip = path.join(OUT, `${base}${store ? '-store' : ''}.zip`)
-fs.writeFileSync(zip, Buffer.concat([...locals, ...central, end]))
-console.log(`${files.length} files, ${Math.round(fs.statSync(zip).size / 1024)} KB: ${path.relative(ROOT, zip)}`)
-console.log(`unpacked: ${path.relative(ROOT, dir)}`)

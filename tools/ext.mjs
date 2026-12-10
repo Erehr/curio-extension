@@ -1673,7 +1673,7 @@ try {
   const version = await browser.send('Browser.getVersion')
   const id = await browser.load()
   check(`${version.product} loads the extension`, !!id)
-  check('The extension has its fixed id', id === 'chfhdgecmnomfokannimcbbjgghdmejg', id)
+  check('The extension has its fixed id', id === 'jdgbljijjeomaehnjeelfehggfhbhbld', id)
   // every save of the run goes with the token pairing made: pinned to the extension, with the paired permissions only
   // pairing is answered in Curio's own window, which only WebView2 opens to the debugging protocol; on Linux the run uses the sandbox's token
   const paired = LINUX ? (console.log('-- pairing: skipped on Linux, where the window of Curio has no debugging port to answer it'), null) : await pairPanel(browser, id, port)

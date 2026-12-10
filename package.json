@@ -1,1 +1,12 @@
-{ "private": true, "type": "module", "scripts": { "test": "node --test \"test/*.test.js\"" } }
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "test:firefox": "node tools/ext-firefox.mjs",
+    "pack": "node tools/ext-pack.mjs",
+    "pack:chrome": "node tools/ext-pack.mjs --target chrome",
+    "pack:firefox": "node tools/ext-pack.mjs --target firefox",
+    "sign:firefox": "node tools/ext-firefox-sign.mjs"
+  }
+}

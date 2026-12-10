@@ -290,7 +290,11 @@ async function start() {
     keyNote('Shortcuts reset to defaults')
     await shortcuts()
   })
-  $('keysEdit').addEventListener('click', () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }))
+  $('keysEdit').addEventListener('click', () => {
+    const openFx = /** @type {any} */ (globalThis).browser?.commands?.openShortcutSettings
+    if (typeof openFx === 'function') openFx().catch(() => {})
+    else chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }).catch(() => {})
+  })
   shortcuts()
   Rules.mount($('rules'), { fetchLists })
   waiting()

@@ -25,7 +25,7 @@ html.framed { color-scheme: light; }
 @media (prefers-color-scheme: dark) { html.framed { color-scheme: dark; } }
 html.framed[data-theme="light"] #card { color-scheme: light; }
 html.framed[data-theme="dark"] #card { color-scheme: dark; }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; color: var(--text); font: 12.5px/1.35 var(--ui-font); }
 body { display: flex; flex-direction: column; overflow: hidden; }

@@ -164,6 +164,8 @@ dialog.frame .catch { position: absolute; inset: 0; }
   /** @type {{ dialog: HTMLDialogElement, frame: HTMLIFrameElement, mode: string, off: () => void, catcher: HTMLElement | null, at: { x: number, y: number } | null, shown: ((ok: boolean) => void) | null, prevFocus: Element | null, ready?: boolean, droppedAt?: number } | null} */
   let framed = null
   const EXT = new URL(chrome.runtime.getURL('')).origin
+  // Firefox drops postMessage from a content script when targetOrigin is a moz-extension:// origin; the iframe lives in a closed shadow root and its origin was already verified on 'ready'
+  const TARGET = EXT.startsWith('moz-extension:') ? '*' : EXT
   C.frame = {
     /**
      * Opens the panel's page in the page; the worker's secret goes to the frame by message, never in its address, and the frame asks the worker whether it is good.
@@ -183,7 +185,7 @@ dialog.frame .catch { position: absolute; inset: 0; }
         kept.dialog.className = 'frame ' + mode
         return new Promise((ok) => {
           kept.shown = ok
-          kept.frame.contentWindow?.postMessage({ curio: 'grant', secret, at: kept.at }, EXT)
+          kept.frame.contentWindow?.postMessage({ curio: 'grant', secret, at: kept.at }, TARGET)
           setTimeout(() => {
             if (kept.shown !== ok) return
             kept.shown = null
@@ -208,7 +210,7 @@ dialog.frame .catch { position: absolute; inset: 0; }
         const onMessage = (e) => {
           // the frame's word only, and it carries nothing but what to do
           if (e.source !== frame.contentWindow || e.origin !== EXT || !e.data || typeof e.data.curio !== 'string') return
-          if (e.data.curio === 'ready') frame.contentWindow?.postMessage({ curio: 'grant', secret, at }, EXT)
+          if (e.data.curio === 'ready') frame.contentWindow?.postMessage({ curio: 'grant', secret, at }, TARGET)
           else if (e.data.curio === 'shown') {
             frame.focus()
             try { frame.contentWindow?.focus() } catch {}
@@ -283,7 +285,7 @@ dialog.frame .catch { position: absolute; inset: 0; }
       const r = frame.getBoundingClientRect()
       return { x: e.clientX - r.left, y: e.clientY - r.top }
     }
-    const point = (p) => framed?.frame === frame && framed.ready && frame.contentWindow?.postMessage({ curio: 'point', ...p }, EXT)
+    const point = (p) => framed?.frame === frame && framed.ready && frame.contentWindow?.postMessage({ curio: 'point', ...p }, TARGET)
     // the page's own handlers further up never see these, so none of them can refuse the drop or take it
     const mine = (e) => {
       e.preventDefault()
@@ -382,7 +384,8 @@ dialog.frame .catch { position: absolute; inset: 0; }
       svg.setAttribute('viewBox', '83.18 102.94 839.25 839.25')
       svg.setAttribute('width', String(px))
       svg.setAttribute('height', String(px))
-      svg.innerHTML = LOGO
+      const doc = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg">${LOGO}</svg>`, 'image/svg+xml')
+      for (const node of [...doc.documentElement.childNodes]) svg.append(document.importNode(node, true))
       b.append(svg)
       b.addEventListener('click', (e) => {
         e.preventDefault()

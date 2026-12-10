@@ -143,6 +143,8 @@
     // what a page made draggable is the page's own drag (a board's card, a list's row), which the card would cover
     if (!own && /** @type {Element} */ (e.target).closest?.('[draggable="true"]')) return
     if (own && e.dataTransfer) {
+      // Firefox cancels drags on elements made draggable unless dataTransfer holds data
+      try { e.dataTransfer.setData('text/plain', own.currentSrc || own.src || location.href) } catch {}
       try { e.dataTransfer.setDragImage(own, 0, 0) } catch {}
     }
     drag = { target: own || e.composedPath()[0], x: e.clientX, y: e.clientY, shown: false }

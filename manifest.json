@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Send to Curio",
-  "version": "1.1.0",
+  "version": "1.3.0",
   "description": "Save pictures, media and links from the browser to Curio.",
   "minimum_chrome_version": "116",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArGWwSyDTw7WxKEN/aIL618W/zvzd3Um/kkV9WSEBlTWsBpmelZ2JnAbCSjiEHb7edBols6sYRRdcBHf0v4Zb4SSiwjl+F5L4z+cvkd+vFtJsRGlVWq4T29wQN3fQH0+lyVhzMYMYDWOzcLx8/x9hrLUqqnpxwopYIH3eJo+EGkMLexbZg6NhQhe2RkkQ69YnZmtwOkBX8IJYaDlMDG9yfXsx08g8Wf4GAskeY9B2Ep3wYPdSysgbzf6Kn4ZRi0KHVkdEJQrzd/44IlnnTKUgs2oWN3YyFiV07FlT9pRWI5MlppKnPeLXcZGLwZ+8ut5qwcYlTZN5tf6MhPcc95asUQIDAQAB",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAz+Bst5KC/XRuEjPklRs4FGLs3M2BewtkPlxMaShFWz2qJRo6x2Vtk1fnCCyXochfTgNk/2TxyaNGTrbBxiiywchLFQeuRyTay3hgHdSyLroaOWWsqENfMK5VCydVq4RndzYw/EzKMCEFIq72TfCAJlg/lDxixkCbzNgntMSD6pHicGMeR0wXYEZ2jOLlhrP9LDe/OoqEyFP2rTCSmy4wz/OjxmZ/bBLtraqhNrMJ9apHAdVUyXXUDXMAalH1rJ+dQXcdx+iMNjema69uxtQ7A8ZLnCGobB/YOz4zpgwzd/ZnY6XgPQglp46T4r1FbzIeMtdnx20a9k+kCB3+F+k4VwIDAQAB",
   "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "action": { "default_title": "Send to Curio", "default_popup": "popup/popup.html", "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png" } },
   "background": { "service_worker": "background.js", "type": "module" },
