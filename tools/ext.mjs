@@ -73,7 +73,7 @@ function sandboxApi() {
   return { url: txt.match(/url (\S+)/)[1], token: txt.match(/token (\S+)/)[1] }
 }
 const require = createRequire(import.meta.url)
-const Curio = require(path.join(APP, 'client', 'curio.js'))
+const Curio = require(path.join(APP, 'src', 'core', 'api', 'client', 'curio.js'))
 
 /** dev/tools/sandbox.ps1, or dev/tools/sandbox.sh on Linux, with `-Stop` or `-Background`. */
 function sandboxScript(what) {

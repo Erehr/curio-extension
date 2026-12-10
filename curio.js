@@ -1,9 +1,9 @@
-// curio.js: Curio's web API for scripts, userscripts, browser extensions, Node and plugin pages. See docs/api/client.md.
+// curio.js: Curio's web API for scripts, userscripts, browser extensions, Node and plugin pages. See docs/api/connect/client.md.
 // Served by the running app at http://127.0.0.1:41733/api/v1/curio.js and, for plugin pages, at /curio/ui/curio.js; its types are in curio.d.ts beside it.
 //   const curio = Curio.connect({ token: 'curio_…' })   // in a plugin page, or a plugin's program in Node: Curio.connect()
 //   const { items } = await curio.item.query({ query: 'tag = sky', limit: 10 })
 //   curio.on('items.added', (e) => console.log(e.library, e.data.ids))
-// Every operation in docs/api/operations.md is a method: item.add.fromUrls is curio.item.add.fromUrls(params).
+// Every operation in docs/api/operations/ is a method: item.add.fromUrls is curio.item.add.fromUrls(params).
 var Curio = (function () {
   'use strict'
 
@@ -162,25 +162,38 @@ var Curio = (function () {
     return typeof window === 'object' && window.parent && window.parent !== window && typeof location === 'object' && /^(http:\/\/plugin\.[a-z0-9-]+\.localhost\/|plugin:\/\/)/.test(location.href)
   }
 
-  // the theme's tokens become the page's CSS variables, as in the app itself
+  // the theme's tokens become the page's CSS variables, as in the app itself; root font scaling, .curio-kit and overlay scrollbars apply only when the page opts into curio.css
   var overlayLoading = null
   var OVERLAY_SCROLL = '/curio/ui/overlay-scroll.js'
+  function hasCurioStyle() {
+    return !!document.querySelector('link[href$="/curio/ui/curio.css"], link[href$="curio/ui/curio.css"]')
+  }
   function applyTheme(m) {
     var root = document.documentElement
     var t = m.theme.tokens || {}
+    var styled = hasCurioStyle()
     for (var k in t) root.style.setProperty('--' + k, t[k])
-    root.style.fontSize = t['font-size'] || ''
+    root.style.fontSize = styled ? (t['font-size'] || '') : ''
     root.style.colorScheme = m.theme.dark ? 'dark' : 'light'
-    root.classList.add('curio-kit')
+    root.classList.toggle('curio-kit', styled)
     if (m.role) root.classList.add('curio-role-' + m.role)
     if (m.role === 'widget' || m.role === 'popover' || m.role === 'settings') reportHeight()
     root.classList.toggle('app-dark', !!m.theme.dark)
     root.classList.toggle('fx-see-through', !!m.seeThrough)
     root.classList.toggle('fx-inactive', !!m.inactive)
-    root.classList.toggle('overlay-scroll', !!m.overlayScroll)
+    root.classList.toggle('overlay-scroll', styled && !!m.overlayScroll)
+    // what the wheel does over a picture in Curio's viewer (navigate, zoom or scroll), for a viewer page to do the same
+    if (m.wheel) root.dataset.curioWheel = m.wheel
+    // whether Curio's viewer keeps the zoom when it steps to another picture, for a viewer page to do the same
+    if ('rememberZoom' in m) root.toggleAttribute('data-curio-remember-zoom', !!m.rememberZoom)
     // Curio's own scrollbars, which take no room and show while scrolling
-    if (m.overlayScroll && !overlayLoading) overlayLoading = import(/* @vite-ignore */ OVERLAY_SCROLL).then(function (o) { o.installOverlayScroll() }).catch(function () {})
+    if (styled && m.overlayScroll && !overlayLoading) overlayLoading = import(/* @vite-ignore */ OVERLAY_SCROLL).then(function (o) { o.installOverlayScroll() }).catch(function () {})
     if (typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('curio-theme', { detail: m.theme }))
+    // the language the window shows, which a page can read from document.documentElement.lang or follow with curio-language
+    if (m.lang && m.lang !== root.lang) {
+      root.lang = m.lang
+      if (typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('curio-language', { detail: { language: m.lang } }))
+    }
   }
 
   // the web view's own menu (Back, Refresh, Print) would reload or leave the page; text fields and selected text keep it for copy and paste
@@ -191,54 +204,21 @@ var Curio = (function () {
     })
   }
 
-  // a widget, popover or settings page is as tall as what it shows, as Curio's own are, unless a widget is given a height; an open list or popup (laid over the page, outside its flow) counts too, so the frame doesn't clip it
+  // a widget, popover or settings page is as tall as what it shows, as Curio's own are, unless a widget is given a height
   var heightObserved = false
   function reportHeight() {
     if (heightObserved || typeof ResizeObserver !== 'function' || !document.body) return
     heightObserved = true
     // a page that starts with nothing to show reports its 0 too, so the widget hides
     var last = -1
-    var OVERLAY = '[class*="-overlay"], .p-popover, .p-contextmenu, .p-datepicker-panel'
-    // the field whose list is open: a list goes under it, which the page may first have to grow for
-    var openField = function () {
-      var f = document.querySelector('[aria-expanded="true"]')
-      return f && (f.closest('.p-select, .p-multiselect, .p-autocomplete, .p-datepicker, .p-cascadeselect, .p-treeselect') || f)
-    }
+    var lastTitle = ''
     var measure = function () {
-      var h = document.body.getBoundingClientRect().height
-      var field = openField()
-      var under = field ? field.getBoundingClientRect().bottom + window.scrollY : 0
-      for (var i = 0; i < document.body.children.length; i++) {
-        var el = document.body.children[i]
-        if (!el.matches(OVERLAY)) continue
-        var o = el.getBoundingClientRect()
-        // with room for its margin and shadow
-        h = Math.max(h, o.bottom + window.scrollY + 6, under + o.height + 8)
-      }
-      h = Math.ceil(h)
+      var h = Math.ceil(document.body.getBoundingClientRect().height)
       if (h !== last) window.parent.postMessage({ curio: 1, height: (last = h) }, '*')
+      var title = document.title || ''
+      if (title !== lastTitle) window.parent.postMessage({ curio: 1, title: (lastTitle = title) }, '*')
     }
-    var ro = new ResizeObserver(measure)
-    ro.observe(document.body)
-    // a list opened while the page was too short was laid over its own field; once the frame has grown it goes under it
-    window.addEventListener('resize', function () {
-      var field = openField()
-      if (!field) return
-      var r = field.getBoundingClientRect()
-      for (var i = 0; i < document.body.children.length; i++) {
-        var el = document.body.children[i]
-        if (!el.matches('[class*="-overlay"]')) continue
-        var o = el.getBoundingClientRect()
-        if (o.top < r.bottom && r.bottom + o.height <= window.innerHeight + 1) el.style.top = r.bottom + window.scrollY + 'px'
-      }
-      measure()
-    })
-    new MutationObserver(function (list) {
-      list.forEach(function (m) { if (m.target === document.body) m.addedNodes.forEach(function (n) { if (n.nodeType === 1) ro.observe(n) }) })
-      measure()
-      // the field says its list is open only after the list is in the page
-      requestAnimationFrame(measure)
-    }).observe(document.body, { childList: true })
+    new ResizeObserver(measure).observe(document.body)
     // a widget folded away for having nothing to show is a frame with no room, which the web view stops drawing, so the size observer stays quiet; what the page changes in itself is measured as it changes
     var pending = false
     new MutationObserver(function () {
@@ -254,6 +234,20 @@ var Curio = (function () {
     var seq = 0
     var waiting = {}
     var subs = {}
+    var exits = Object.create(null)
+    var exitSeq = 0
+    var exited = false
+    // fired synchronously on this frame's own pagehide so unmounted views, viewers and widgets receive `plugin.beforeExit` before teardown drops queued postMessages
+    function fireExit() {
+      if (exited) return
+      exited = true
+      var ev = { id: null, name: 'plugin.beforeExit', library: null, at: Date.now(), data: {} }
+      for (var k in exits) {
+        try { exits[k](ev) } catch (_) {}
+      }
+    }
+    window.addEventListener('pagehide', fireExit)
+    window.addEventListener('pageshow', function () { exited = false })
     // menus and pickers open where the pointer was in the page, which only the page knows
     var pointer = null
     var track = function (e) { pointer = { x: e.clientX, y: e.clientY } }
@@ -275,6 +269,7 @@ var Curio = (function () {
       if (!m || m.curio !== 1) return
       if (m.theme) return applyTheme(m)
       if (m.sub != null) {
+        if (m.event && m.event.name === 'plugin.beforeExit') return fireExit()
         if (subs[m.sub]) subs[m.sub](m.event)
         return
       }
@@ -294,7 +289,7 @@ var Curio = (function () {
         window.parent.postMessage(msg, '*')
       })
     }
-    bridgeOne = { send: send, subs: subs }
+    bridgeOne = { send: send, subs: subs, exits: exits, nextExit: function () { return ++exitSeq } }
     send({ hello: true }).catch(function () {})
     return bridgeOne
   }
@@ -309,6 +304,11 @@ var Curio = (function () {
       var f = filter || {}
       var closed = false
       var sub = null
+      var exitKey = null
+      if (Array.isArray(f.events) && (f.events.indexOf('plugin.beforeExit') >= 0 || f.events.indexOf('plugin.*') >= 0)) {
+        exitKey = b.nextExit()
+        b.exits[exitKey] = function (e) { if (!closed) onEvent(e) }
+      }
       var state = function (s, e) { if (onState) onState(s, e) }
       b.send({ subscribe: JSON.parse(JSON.stringify({ events: f.events, ids: f.ids })) }).then(
         function (r) {
@@ -319,6 +319,7 @@ var Curio = (function () {
         },
         function (e) {
           closed = true
+          if (exitKey != null) delete b.exits[exitKey]
           state('closed', e)
         },
       )
@@ -326,6 +327,7 @@ var Curio = (function () {
         close: function () {
           if (closed) return
           closed = true
+          if (exitKey != null) delete b.exits[exitKey]
           if (sub != null) {
             delete b.subs[sub]
             b.send({ unsubscribe: sub }).catch(function () {})
@@ -348,7 +350,11 @@ var Curio = (function () {
         r.readAsDataURL(picture)
       }).then(send)
     }
-    return { call: call, subscribe: subscribe, thumbnailDone: thumbnailDone, options: Object.assign({}, options, { transport: 'bridge' }) }
+    // an extractor page's answer to `plugin.extract`: the values it read by field key, or null and why it couldn't
+    function extractDone(request, values, error) {
+      return b.send({ extractDone: { request: request, values: values || null, error: error ? String(error) : null } })
+    }
+    return { call: call, subscribe: subscribe, thumbnailDone: thumbnailDone, extractDone: extractDone, options: Object.assign({}, options, { transport: 'bridge' }) }
   }
 
   // a plugin's program gets its address and a token for its run in its environment
