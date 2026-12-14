@@ -17,7 +17,7 @@ export function add(list, text) {
 /** Colour of each tag: its own, else its group's. */
 export function colors(tags, groups) {
   const byGroup = new Map(groups.map((g) => [g.id, g.color]))
-  return new Map(tags.map((t) => [t.name.toLowerCase(), t.color || (t.groupId != null ? byGroup.get(t.groupId) : null) || '']).filter(([, c]) => c))
+  return new Map(tags.map((t) => [t.name.toLowerCase(), t.color || byGroup.get(t.groupIds?.[0]) || '']).filter(([, c]) => c))
 }
 
 const STOP = new Set(['a', 'an', 'and', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'with', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'mp4', 'mp3', 'copy', 'www', 'com', 'http', 'https'])
@@ -48,7 +48,7 @@ export function sections(p) {
   const inGroup = (t) => p.group == null || (p.group === 'none' ? !t.groupIds?.length : t.groupIds?.includes(p.group))
   const pool = p.tags.filter(inGroup)
   const groupOf = new Map(p.groups.map((g) => [g.id, g]))
-  const colour = (t) => t.color || groupOf.get(t.groupId ?? t.groupIds?.[0])?.color || null
+  const colour = (t) => t.color || groupOf.get(t.groupIds?.[0])?.color || null
   const row = (t, kind) => ({ name: t.name, count: t.count, star: t.starred, color: colour(t), kind })
   if (term) {
     const rank = (t) => (t.name.toLowerCase().startsWith(term) ? 0 : 1)
@@ -66,7 +66,7 @@ export function sections(p) {
   if (p.group == null && p.recommended.length) out.push({ id: 'recommended', name: 'Recommended', rows: p.recommended.map((r) => ({ name: r.name, count: r.count, color: r.tag ? colour(r.tag) : null, kind: 'suggest' })) })
   for (const g of p.groups) {
     if (p.group != null && p.group !== g.id) continue
-    const list = take(pool.filter((t) => (t.groupId ?? t.groupIds?.[0]) === g.id || (p.group === g.id && t.groupIds?.includes(g.id))))
+    const list = take(pool.filter((t) => t.groupIds?.[0] === g.id || (p.group === g.id && t.groupIds?.includes(g.id))))
     if (list.length) out.push({ id: 'g' + g.id, name: p.group === g.id ? null : g.name, color: g.color, rows: list.map((t) => row(t, 'tag')) })
   }
   const rest = take([...pool].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)))

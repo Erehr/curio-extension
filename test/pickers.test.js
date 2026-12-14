@@ -39,10 +39,10 @@ test('the picker shows recent folders over the tree, and a create row for a new 
 })
 
 const tags = [
-  { name: 'concept', count: 14, starred: true, groupId: 1, groupIds: [1], color: null },
-  { name: 'landscape', count: 13, starred: false, groupId: 1, groupIds: [1], color: null },
-  { name: 'city', count: 1, starred: false, groupId: null, groupIds: [], color: null },
-  { name: 'dusk', count: 5, starred: false, groupId: 2, groupIds: [2], color: '#f00' },
+  { name: 'concept', count: 14, starred: true, groupIds: [1], color: null },
+  { name: 'landscape', count: 13, starred: false, groupIds: [1], color: null },
+  { name: 'city', count: 1, starred: false, groupIds: [], color: null },
+  { name: 'dusk', count: 5, starred: false, groupIds: [2], color: '#f00' },
 ]
 const groups = [{ id: 1, name: 'Style', color: '#0a0' }, { id: 2, name: 'Mood', color: '#00a' }]
 
