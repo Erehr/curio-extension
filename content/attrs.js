@@ -5,7 +5,7 @@
   'use strict'
   const C = (G.CurioCompanion = G.CurioCompanion || {})
 
-  const NAMES = ['src', 'title', 'link', 'annotation', 'tags', 'rating', 'favorite', 'explicit', 'fields', 'library', 'folders', 'type', 'referer', 'collectable', 'pending']
+  const NAMES = ['src', 'title', 'link', 'annotation', 'tags', 'rating', 'favorite', 'explicit', 'fields', 'library', 'folders', 'type', 'referer', 'thumbnail', 'collectable', 'pending']
   const EAGLE = { src: 'eagle-src', title: 'eagle-title', link: 'eagle-link', annotation: 'eagle-annotation', tags: 'eagle-tags', pending: 'eagle-src-loading' }
   const LIMITS = { title: 200, notes: 10000, tags: 50, tag: 100, fields: 32, fieldText: 2000, url: 4096, library: 200, folders: 20, folderPart: 200, candidates: 12 }
   C.LIMITS = LIMITS
@@ -175,6 +175,10 @@
     if (raw.referer != null) {
       const u = C.httpUrl(raw.referer, base)
       if (u && C.sameSite(u, pageUrl)) h.referer = u
+    }
+    if (raw.thumbnail != null) {
+      const u = C.httpUrl(raw.thumbnail, base)
+      if (u) h.thumbnail = u
     }
     if (present(raw.collectable)) h.collectable = true
     if (present(raw.pending)) h.pending = true
@@ -379,6 +383,7 @@
       type: d?.type === 'file' || d?.type === 'link' ? d.type : '',
       stream: kind === 'link' && !!d?.stream,
       referer: d?.referer && C.sameSite(d.referer, hasFrame ? frame : page) ? C.httpUrl(d.referer, undefined) : '',
+      thumbnail: d?.thumbnail && allowed(d.thumbnail) && String(d.thumbnail).length <= LIMITS.url ? C.httpUrl(d.thumbnail, undefined) || undefined : undefined,
       size: d?.size && Number.isFinite(d.size.w) && Number.isFinite(d.size.h) ? { w: d.size.w, h: d.size.h } : undefined,
       box: box(d?.box),
     }

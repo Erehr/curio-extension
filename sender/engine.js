@@ -164,8 +164,8 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
     }
   }
 
-  /** A screenshot cut to the marked area, or a YouTube video's cover poster; the image's width over the page's width gives the device pixels per CSS pixel. A `small` one is the panel's preview, at most 480 pixels across. */
-  async function keepShot({ id, data, crop, small, youtube }) {
+  /** A screenshot cut to the marked area, a YouTube video's cover poster, or a page-declared thumbnail URL; the image's width over the page's width gives the device pixels per CSS pixel. A `small` one is the panel's preview, at most 480 pixels across. */
+  async function keepShot({ id, data, crop, small, youtube, url, sameSite }) {
     let blob
     if (youtube) {
       for (const name of ['maxresdefault', 'hqdefault', 'mqdefault']) {
@@ -186,6 +186,13 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
         } catch {}
       }
       if (!blob) throw new Error('No YouTube thumbnail')
+    } else if (url) {
+      const r = await fetch(url, { credentials: sameSite ? 'include' : 'omit', signal: AbortSignal.timeout(5000) })
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      const b = await r.blob()
+      const bmp = await createImageBitmap(b)
+      bmp.close()
+      blob = b
     } else {
       blob = await (await fetch(data)).blob()
     }

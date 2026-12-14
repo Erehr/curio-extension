@@ -133,6 +133,14 @@ test('page captures preserve data-curio-* metadata and explicit public data-curi
   assert.equal(blocked.src, PAGE)
 })
 
+test('data-curio-thumbnail resolves relative URLs and blocks private targets on public pages', () => {
+  const h = C.cleanHints(C.rawHints([{ 'data-curio-thumbnail': '/covers/1.jpg' }]), PAGE, PAGE)
+  assert.equal(h.thumbnail, 'https://example.com/covers/1.jpg')
+  assert.equal(C.checkDraft({ kind: 'page', thumbnail: 'https://s.exhentai.org/t/a/cover.jpg' }, PAGE).thumbnail, 'https://s.exhentai.org/t/a/cover.jpg')
+  assert.equal(C.checkDraft({ kind: 'page', thumbnail: 'http://127.0.0.1:8080/secret.png' }, PAGE).thumbnail, undefined)
+  assert.equal(C.checkDraft({ kind: 'page', thumbnail: 'http://127.0.0.1:8080/local.png' }, 'http://127.0.0.1:9000/page').thumbnail, 'http://127.0.0.1:8080/local.png')
+})
+
 test('parseShortcut and matchesShortcut handle standard and macOS formats while ignoring repeat and AltGraph', () => {
   const altD = C.parseShortcut('Alt+D')
   assert.deepEqual(altD, { alt: true, ctrl: false, shift: false, meta: false, code: 'KeyD', key: 'D' })

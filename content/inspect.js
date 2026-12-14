@@ -417,6 +417,7 @@
       type: stream ? (site.post ? 'file' : 'link') : h.type || (found.directUrl || found.fromLink ? 'file' : ''),
       stream,
       referer: h.referer || '',
+      thumbnail: h.thumbnail || undefined,
       size: r ? { w: Math.round(r.width), h: Math.round(r.height) } : undefined,
     }
   }
