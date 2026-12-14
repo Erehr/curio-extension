@@ -342,6 +342,10 @@
     const pageLevels = [...(document.body ? [attrsOf(document.body)] : []), ...(document.documentElement ? [attrsOf(document.documentElement)] : [])]
     const levels = el ? C.levelsOf(el) : pageLevels
     const h = C.cleanHints(C.rawHints(levels, C.metas(), opts.eagle), document.baseURI, pageUrl)
+    // a known site's word on the post, under the page's own attributes
+    const site = C.siteHints ? C.siteHints(el, pageUrl) : {}
+    if (!h.src && site.src) h.src = site.src
+    if (!h.title && site.title) h.title = C.text(site.title, C.LIMITS.title)
     let src = ''
     let shown = ''
     if (found.directUrl) {
@@ -365,13 +369,16 @@
     const stream = (kind === 'video' || kind === 'audio') && !h.src && (/^blob:/i.test(src) || /\.(m3u8|mpd)([?#]|$)/i.test(src))
     if (stream) {
       kind = 'link'
-      src = pageUrl
+      // a feed's own address holds many posts: the video's post goes, else the link it sits in, else the page
+      const around = el?.closest?.('a[href]')
+      const inLink = around && /^https?:/i.test(around.href) && C.sameSite(around.href, pageUrl) && !C.looksLikeFile(around.href) ? around.href : ''
+      src = site.post || inLink || pageUrl
     }
     if (found.marked && !h.src && kind !== 'svg' && kind !== 'canvas' && !src) kind = 'page'
     const inPage = kind === 'svg' || kind === 'canvas' || /^(blob|data):/i.test(src)
     const candidates = inPage ? [] : [...new Set([src, shown].filter((u) => /^https?:/i.test(u)))]
     const anchor = el && kind !== 'link' ? el.closest && el.closest('a[href]') : null
-    let link = h.link || ''
+    let link = h.link || site.post || ''
     if (!link && anchor && /^https?:/i.test(anchor.href) && (C.sameSite(anchor.href, pageUrl) || !C.looksLikeFile(anchor.href))) link = anchor.href
     // in a frame, the worker puts the top page's address in its place
     if (!link && top) link = pageUrl
@@ -406,7 +413,8 @@
       explicit: h.explicit,
       fields: h.fields,
       hints: { library: h.library, folders: h.folders },
-      type: stream ? 'link' : h.type || (found.directUrl || found.fromLink ? 'file' : ''),
+      // a known site's post goes to Curio's downloaders, which save a page they don't take as a link; any other stream is its page's link
+      type: stream ? (site.post ? 'file' : 'link') : h.type || (found.directUrl || found.fromLink ? 'file' : ''),
       stream,
       referer: h.referer || '',
       size: r ? { w: Math.round(r.width), h: Math.round(r.height) } : undefined,
