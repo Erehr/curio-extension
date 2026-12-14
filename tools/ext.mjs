@@ -1618,7 +1618,10 @@ const PAGE_LIST = [
 
 async function pass(browser, id, options, curio, ctx, hooks) {
   console.log(`-- into ${ctx.libraryName}`)
-  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify({ last: { library: ctx.library, folders: [ctx.fixtures], tags: [ctx.runTag] }, recents: [], perLibrary: {}, aliases: {}, recentTags: [], rules: [FOLLOW] })} })`)
+  // a quick save starts at All, untagged, unless the person keeps the last folders and tags: the fixtures count on both
+  const kept = { folders: [ctx.fixtures], tags: [ctx.runTag] }
+  await options.eval(`chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...settings, rememberFolder: 'always', keepTags: true } }))`)
+  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify({ last: { library: ctx.library, ...kept }, recents: [], perLibrary: { [ctx.library]: kept }, aliases: {}, recentTags: [], rules: [FOLLOW] })} })`)
   let last = null
   for (const p of PAGE_LIST) {
     const pageUrl = `http://${p.host || '127.0.0.1'}:${WEB}/${p.file}`
