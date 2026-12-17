@@ -24,11 +24,6 @@
 button { font: inherit; font-size: 12px; cursor: pointer; border-radius: var(--r, 6px); border: 0; background: var(--button, #e4e9ed); color: var(--text, #1e345d); padding: 4px 10px; }
 button:hover { background: var(--button-hover, #dae0e5); }
 .close { border: 0; background: none; padding: 0 2px; color: var(--text-muted, #475b70); font-size: 15px; line-height: 1; }
-.zone { position: fixed; z-index: 2147483647; display: flex; flex-direction: column; gap: 4px; padding: 6px; min-width: 200px; max-width: 300px; border-radius: 10px; background: var(--surface, #fff); color: var(--text, #1e345d); border: 1px solid var(--border, #d5dee2); box-shadow: 0 8px 28px rgba(0,0,0,.22); font: 12.5px/1.3 var(--ui-font, system-ui, 'Segoe UI', sans-serif); }
-.zone .head { font-size: 11px; color: var(--text-muted, #475b70); padding: 2px 6px; }
-.zone .row { padding: 7px 9px; border-radius: 6px; border: 1px dashed var(--border, #d5dee2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.zone .row.over { background: var(--accent, #3b9160); color: var(--accent-text, #fff); border-color: transparent; }
-.zone .row.choose { color: var(--text-muted, #475b70); }
 .hover-btn { position: fixed; z-index: 2147483646; display: grid; place-items: center; border: 0; padding: 0; background: none; cursor: pointer; opacity: .92; }
 .hover-btn:hover { opacity: 1; background: none; }
 dialog.frame { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; overflow: hidden; }
@@ -42,7 +37,6 @@ dialog.frame .catch { position: absolute; inset: 0; }
 .crop .hint { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); padding: 6px 12px; border-radius: 7px; background: rgba(20,22,26,.86); color: #fff; font: 13px/1.3 system-ui, 'Segoe UI', sans-serif; pointer-events: none; }
 .toast.dark { --surface: #222327; --text: #eceef0; --border: #2b2c31; --text-muted: #a7a9ae; --button: #3d3f43; --button-hover: #4b4c51; --accent: #3b9160; --accent-text: #ffffff; --success: #3ecf8e; --danger: #ff6b6b; --warning: #f5a524; }
 @media (prefers-color-scheme: dark) {
-  .zone { --surface: #222327; --text: #eceef0; --border: #2b2c31; --text-muted: #a7a9ae; --accent: #3b9160; --accent-text: #ffffff; }
   .toast:not(.themed):not(.light):not(.dark) { --surface: #222327; --text: #eceef0; --border: #2b2c31; --text-muted: #a7a9ae; --button: #3d3f43; --button-hover: #4b4c51; --accent: #3b9160; --accent-text: #ffffff; --success: #3ecf8e; --danger: #ff6b6b; --warning: #f5a524; }
 }
 `
@@ -311,55 +305,6 @@ dialog.frame .catch { position: absolute; inset: 0; }
       chrome.runtime.sendMessage({ type: 'card.drop', ...p }).catch(() => {})
     })
     return el
-  }
-
-  // ---- the drop zone: rows of destinations to drop on, while something is dragged ----
-  let zoneEl = null
-  C.zone = {
-    /**
-     * @param {Promise<{ key: string, label: string }[] | null>} rows the worker's destinations for this tab
-     * @param {(key: string) => void} pick
-     */
-    show(x, y, rows, pick) {
-      ensure()
-      this.hide()
-      const z = document.createElement('div')
-      z.className = 'zone'
-      const head = document.createElement('div')
-      head.className = 'head'
-      head.textContent = 'Save to Curio'
-      z.append(head)
-      const add = (key, label, cls = '') => {
-        const r = document.createElement('div')
-        r.className = 'row ' + cls
-        r.textContent = label
-        r.addEventListener('dragenter', (e) => (e.preventDefault(), r.classList.add('over')))
-        // no dropEffect: a page's effectAllowed of move or link would refuse a copy
-        r.addEventListener('dragover', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-        })
-        r.addEventListener('dragleave', () => r.classList.remove('over'))
-        r.addEventListener('drop', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          if (e.isTrusted) pick(key)
-        })
-        z.insertBefore(r, z.lastChild && z.lastChild.classList.contains('choose') ? z.lastChild : null)
-      }
-      add('choose', 'Choose', 'choose')
-      rows.then((list) => {
-        if (zoneEl === z) for (const row of (list || []).slice(0, 6)) add(row.key, row.label, '')
-      })
-      z.style.left = Math.max(8, Math.min(innerWidth - 310, x + 24)) + 'px'
-      z.style.top = Math.max(8, Math.min(innerHeight - 260, y + 24)) + 'px'
-      root.append(z)
-      zoneEl = z
-    },
-    hide() {
-      if (zoneEl) zoneEl.remove()
-      zoneEl = null
-    },
   }
 
   // ---- the hover button ----

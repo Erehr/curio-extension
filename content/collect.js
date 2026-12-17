@@ -17,7 +17,6 @@
   function live() {
     if (C.alive()) return true
     for (const [t, f, o] of listeners) removeEventListener(t, f, o)
-    C.zone.hide()
     return false
   }
   const send = (msg) => chrome.runtime.sendMessage(msg).catch(() => null)
@@ -167,22 +166,11 @@
     drag.found = found
     const picked = drag
     held = picked
-    // the drag card: the panel's page over this one, a drop area beside the folders; the small zone where the page won't take it; nothing where the side panel is open to take the drop
-    // the card is drawn in the top page, and Chrome drops nothing into it from a frame of another site
-    const card = window === window.top || sameOriginTop()
-    ;(card ? send({ type: 'drag.start' }) : Promise.resolve(false)).then((shown) => {
-      if (shown === 'none') return void (picked.side = true)
-      if (shown !== true && drag === picked) C.zone.show(e.clientX, e.clientY, send({ type: 'zone.rows' }), (row) => picked.found && save(picked.found, 'drop', { row }))
+    // the drag card: the panel's page over the top page, with a drop area beside the folders; nothing where the side panel is open to take the drop
+    send({ type: 'drag.start' }).then((shown) => {
+      if (shown === 'none') picked.side = true
     })
   }, { capture: true, passive: true })
-
-  function sameOriginTop() {
-    try {
-      return !!window.top?.location.href
-    } catch {
-      return false
-    }
-  }
 
   /** The drag the card or side panel is for, until a drop says where it goes. */
   let held = null
@@ -200,8 +188,6 @@
   const end = (e) => {
     const was = drag
     drag = null
-    // after the zone's own drop handler, which this capture listener runs before
-    setTimeout(() => C.zone.hide(), 0)
     const cancelled = e?.type === 'dragend' && (!e.dataTransfer || e.dataTransfer.dropEffect === 'none')
     const closeDrop = () => {
       if (window === window.top) C.frame.mode() === 'drop' && !C.frame.droppedOn() && C.frame.close()
@@ -218,7 +204,7 @@
       if (window === window.top && C.frame.droppedOn()) return setTimeout(() => held === was && (held = null), 5000)
       held = null
       closeDrop()
-    }, cancelled ? 0 : 800)
+    }, cancelled && window === window.top ? 0 : 800)
   }
   on('dragend', end, { capture: true, passive: true })
   on('drop', end, { capture: true, passive: true })

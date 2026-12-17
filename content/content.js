@@ -208,7 +208,7 @@
       C.frame.open(String(msg.secret), msg.mode === 'drop' ? 'drop' : 'panel', p).then(reply, () => reply(false))
       return true
     }
-    if (msg.type === 'frame.close' && top && (!msg.onlyDrop || C.frame.mode() === 'drop')) C.frame.close()
+    if (msg.type === 'frame.close' && top && (!msg.onlyDrop || (C.frame.mode() === 'drop' && !C.frame.droppedOn()))) C.frame.close()
     if (msg.type === 'tags.from') {
       // a site the extension is off on is never read
       greet().then(() => reply(settings.on ? pageTexts(msg.selectors) : []), () => reply([]))

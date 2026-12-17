@@ -718,7 +718,7 @@ async function collectMore(browser, id, curio, ctx) {
   check('Alt+click off: nothing is saved and the page gets the click', !offAlt && (await page.eval('window.__clicks')) === 1, `${offAlt?.state} ${await page.eval('window.__clicks')}`)
   data = await startDrag(browser, page, await at(page, '#pic'))
   await sleep(1500)
-  check('Drop zone off on this site: no card or zone shows', !!data && !(await framedPanel(browser, 'drop')) && !(await nodeIn(page, (n, a) => /choose/.test(a.class || ''))))
+  check('Drop zone off on this site: no card shows', !!data && !(await framedPanel(browser, 'drop')))
   await endDrag(page, data, null)
   await options.eval(`chrome.storage.local.set({ settings: ${JSON.stringify(settings)} })`)
   await page.close()
@@ -729,7 +729,7 @@ async function collectMore(browser, id, curio, ctx) {
   await page.eval(`(() => { const a = document.createElement('a'); a.id = 'own'; a.href = '/about.html'; a.draggable = true; a.textContent = 'A card of the page'; a.style.cssText = 'position:fixed;left:20px;top:20px;padding:8px;background:#ddd'; document.body.append(a) })()`)
   data = await startDrag(browser, page, await at(page, '#own'))
   await sleep(1500)
-  check('A page\'s own draggable: no card or zone shows', !!data && !(await framedPanel(browser, 'drop')) && !(await nodeIn(page, (n, a) => /choose/.test(a.class || ''))))
+  check('A page\'s own draggable: no card shows', !!data && !(await framedPanel(browser, 'drop')))
   await endDrag(page, data, null)
 
   // any site may frame the panel's page: outside the worker's grant it draws nothing

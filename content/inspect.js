@@ -127,7 +127,7 @@
     return null
   }
 
-  function backgroundAt(el, min) {
+  function backgroundAt(el, min, stopAfter = null) {
     let e = el
     for (let i = 0; e && i < 6; i++, e = parentOf(e)) {
       if (e.nodeType !== 1) continue
@@ -135,6 +135,7 @@
         const r = e.getBoundingClientRect()
         if (r.width >= min && r.height >= min) return e
       }
+      if (e === stopAfter) break
     }
     return null
   }
@@ -209,28 +210,45 @@
     return null
   }
 
+  function hasVisibleText(el) {
+    const text = (typeof el.innerText === 'string' ? el.innerText : el.textContent || '').trim()
+    if (!text) return false
+    if (typeof el.getBoundingClientRect !== 'function') return true
+    // exclude click-shield links whose only text lives in 1px screen-reader-only nodes covering an image
+    if (el.childNodes?.length && [...el.childNodes].every((n) => {
+      if (n.nodeType === 3) return !n.textContent.trim()
+      if (n.nodeType !== 1) return true
+      const r = n.getBoundingClientRect()
+      return r.width <= 2 && r.height <= 2
+    })) return false
+    return true
+  }
+
   /**
-   * What to collect from where the pointer was, nearest first: an element the page marked, media, a background picture, media under an overlay, a link, else the page.
+   * What to collect from where the pointer was, nearest first: an element the page marked, media, a background picture, a text link, media under an overlay, an empty link, else the page.
    * @returns {{ el: Element | null, kind: string, marked?: boolean }}
    */
   C.findTarget = function (target, point, min, eagle, opts = {}) {
     const skipBg = !!opts.skipBackground
+    const el = target && target.nodeType === 3 ? target.parentElement : target
     const marked = '[data-curio-src], [data-curio-collectable], [curio-src], [curio-collectable]' + (eagle ? ', [eagle-src]' : '')
-    if (target && target.nodeType === 1) {
-      const m = closest(target, marked)
+    const a = el && el.nodeType === 1 ? closest(el, 'a[href]') : null
+    if (el && el.nodeType === 1) {
+      const m = closest(el, marked)
       if (m) return { el: m, kind: m.matches(MEDIA) ? kindOf(m) : 'image', marked: true }
-      const media = mediaAt(target, min)
+      const media = mediaAt(el, min)
       if (media) return { el: media, kind: kindOf(media) }
+      const textLink = a && hasVisibleText(el)
       if (!skipBg) {
-        const bg = backgroundAt(target, min)
+        const bg = backgroundAt(el, min, textLink ? a : null)
         if (bg) return { el: bg, kind: 'image' }
       }
+      if (textLink) return { el: a, kind: 'link' }
     }
     if (point) {
       const under = underPoint(document, point.x, point.y, min, new Set(), skipBg)
       if (under) return { el: under, kind: kindOf(under) }
     }
-    const a = target && target.nodeType === 1 ? closest(target, 'a[href]') : null
     if (a) return { el: a, kind: 'link' }
     return { el: null, kind: 'page' }
   }

@@ -41,3 +41,51 @@ test('headIsFresh detects client-side SPA navigation while ignoring section anch
   assert.equal(C.headIsFresh('https://www.youtube.com/watch?v=bbbbbbbbbbb', 'https://www.youtube.com/watch?v=aaaaaaaaaaa'), false)
   assert.equal(C.headIsFresh('https://spa.test/#/post/2', 'https://spa.test/#/post/1'), false)
 })
+
+function stubEl({ tag = 'DIV', attrs = {}, text = '', bg = '', rect = { width: 120, height: 30 }, parent = null, childNodes = [] }) {
+  const el = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    parentElement: parent,
+    textContent: text,
+    innerText: text,
+    href: attrs.href || '',
+    childNodes,
+    _bg: bg,
+    getBoundingClientRect: () => rect,
+    getAttribute: (k) => (k in attrs ? attrs[k] : null),
+    matches: (sel) => sel.split(',').some((s) => {
+      s = s.trim()
+      if (s === 'a[href]') return el.tagName === 'A' && !!attrs.href
+      if (/^[a-z]+$/i.test(s)) return el.tagName === s.toUpperCase()
+      return false
+    }),
+  }
+  for (const n of childNodes) n.parentElement = el
+  return el
+}
+
+test('findTarget prefers a dragged text link (including its text node) over a background poster or video underneath', () => {
+  const poster = stubEl({ tag: 'DIV', bg: 'url("https://i.ytimg.com/vi/abc12345678/maxresdefault.jpg")', rect: { width: 640, height: 360 } })
+  const chromeTop = stubEl({ tag: 'DIV', bg: 'url("data:image/png;base64,AAAA")', rect: { width: 640, height: 60 } })
+  const textNode = { nodeType: 3, textContent: 'Video title', parentElement: null }
+  const link = stubEl({ tag: 'A', attrs: { href: 'https://www.youtube.com/watch?v=abc12345678' }, text: 'Video title', parent: chromeTop, childNodes: [textNode] })
+  const emptyShield = stubEl({ tag: 'A', attrs: { href: 'https://example.com/post/1' }, text: '', rect: { width: 640, height: 360 } })
+  const srOnly = stubEl({ tag: 'SPAN', text: 'Open', rect: { width: 1, height: 1 } })
+  const srShield = stubEl({ tag: 'A', attrs: { href: 'https://example.com/post/1' }, text: 'Open', rect: { width: 640, height: 360 }, childNodes: [srOnly] })
+  const img = stubEl({ tag: 'IMG', rect: { width: 640, height: 360 } })
+
+  const prevDoc = globalThis.document
+  const prevStyle = globalThis.getComputedStyle
+  globalThis.getComputedStyle = (el) => ({ backgroundImage: el?._bg || 'none' })
+  globalThis.document = { elementsFromPoint: () => [poster, img] }
+  try {
+    assert.deepEqual(C.findTarget(link, { x: 40, y: 20 }, 48, true), { el: link, kind: 'link' })
+    assert.deepEqual(C.findTarget(textNode, { x: 40, y: 20 }, 48, true), { el: link, kind: 'link' })
+    assert.deepEqual(C.findTarget(emptyShield, { x: 40, y: 20 }, 48, true), { el: poster, kind: 'image' })
+    assert.deepEqual(C.findTarget(srShield, { x: 40, y: 20 }, 48, true), { el: poster, kind: 'image' })
+  } finally {
+    globalThis.document = prevDoc
+    globalThis.getComputedStyle = prevStyle
+  }
+})

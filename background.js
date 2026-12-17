@@ -659,26 +659,6 @@ async function tagsFrom(tabId, frameId, selectors) {
 
 const ZONE = 'zone:'
 
-/** The drop zone's rows for a tab: the last destination and recent ones, kept under keys the drop must name, since recents change. */
-async function zoneRows(tabId) {
-  const d = await store.dest()
-  const libs = (await store.libraries())?.list || []
-  const rows = []
-  const seen = new Set()
-  for (const r of [d.last, ...(d.recents || [])]) {
-    if (!r || rows.length >= 6) continue
-    const k = JSON.stringify([r.library, r.folders, r.tags])
-    if (seen.has(k)) continue
-    seen.add(k)
-    const name = dst.label(r, libs, (await store.lists(r.library))?.folders || [])
-    if (!name) continue
-    const tags = (r.tags || []).length ? ' · ' + r.tags.join(', ') : ''
-    rows.push({ key: crypto.randomUUID().slice(0, 8), label: name + tags, dest: { library: r.library, folders: r.folders || [], tags: r.tags || [] } })
-  }
-  await chrome.storage.session.set({ [ZONE + tabId]: { at: Date.now(), rows } })
-  return rows.map(({ key, label }) => ({ key, label }))
-}
-
 const GESTURE = { alt: 'altClick', drop: 'drag', hover: 'hover' }
 
 /** A save from the page's own gesture; the page's word, so its settings and its draft are checked here again. */
@@ -1040,10 +1020,6 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === M.pageCommand && PAGE_COMMANDS.includes(String(msg.name))) {
       triggerCommand(String(msg.name), sender.tab)
       return false
-    }
-    if (msg.type === M.zoneRows) {
-      zoneRows(sender.tab.id).then(reply, () => reply([]))
-      return true
     }
     if (msg.type === M.dragStart) {
       const tabId = sender.tab.id
