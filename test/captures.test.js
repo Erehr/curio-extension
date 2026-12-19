@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { make, advance, again, routeOf, callFor, outcome, keepFields, mergeTags, youtubeId, youtubeOembedUrl } from '../lib/captures.js'
+import { make, advance, again, asksFiling, copyOf, routeOf, callFor, outcome, keepFields, mergeTags, youtubeId, youtubeOembedUrl } from '../lib/captures.js'
 
 const DRAFT = { kind: 'image', src: 'https://cdn.test/a.png', candidates: ['https://cdn.test/big/a.png', 'https://cdn.test/a.png'], inPage: false, pageUrl: 'https://site.test/post', pageTitle: 'Post', link: 'https://site.test/post', title: 'Sky', notes: 'from the page', tags: ['Sky'], rating: 4, fields: { artist: 'X' }, hints: {}, type: '' }
 const DEST = { library: 'lib-a', folders: [3, 4], tags: ['web', 'sky'] }
@@ -113,10 +113,23 @@ test('a capture sent again has a request id of its own, since Curio answers a re
   assert.equal(back.via, undefined, 'routed again')
 })
 
+test('a copy is a capture of its own that Curio adds whatever it holds', () => {
+  const rec = { ...make({ draft: DRAFT, dest: { library: 'l', folders: [2], tags: [] }, trigger: 'menu', tabId: 4 }), state: 'added', existing: true, ids: ['u1'] }
+  const copy = copyOf(rec)
+  assert.equal(copy.state, 'new')
+  assert.equal(copy.replaces, rec.id)
+  assert.equal(copy.ids, undefined)
+  assert.equal(callFor(copy, { data: 'x', name: 'a.png' }).params.onDuplicate, 'keep')
+  assert.ok(asksFiling(rec))
+  assert.ok(!asksFiling({ ...rec, dest: { library: 'l', folders: [], tags: [] }, draft: { ...DRAFT, notes: '', tags: [], rating: 0, fields: { shelf: null } } }))
+  assert.ok(asksFiling({ ...rec, dest: { library: 'l', folders: [], tags: [] }, draft: { ...DRAFT, notes: '', tags: [], rating: 4, fields: {} } }))
+})
+
 test('a call with no answer goes back to waiting', () => {
   const sending = advance(advance(make({ draft: DRAFT, dest: DEST, trigger: 'menu' }), 'fetching'), 'sending')
   assert.equal(advance(sending, 'waiting').state, 'waiting')
-  assert.deepEqual(outcome({ success: true, ids: [], errors: [], duplicates: [{ of: 'u9', skipped: true }] }), { state: 'added', ids: ['u9'], message: undefined }, 'a resend skipped as a duplicate is saved as the item it duplicates')
+  assert.deepEqual(outcome({ success: true, ids: [], errors: [], duplicates: [{ of: 'u9', skipped: true }] }), { state: 'added', ids: ['u9'], existing: true, message: undefined }, 'a file skipped as a duplicate is the item it duplicates, which was left as it is')
+  assert.deepEqual(outcome({ success: true, ids: [], errors: [], duplicates: [{ of: 'u9', skipped: true }] }, true), { state: 'added', ids: ['u9'], message: undefined }, 'a resend skipped as a duplicate is what the first call added')
 })
 
 test('answers', () => {

@@ -89,11 +89,14 @@ function sendToSender(msg) {
   return Promise.resolve('value' in res ? res.value : true)
 }
 
-/** Captures the queue kept through a restart or a reload: their records again, and the sender told to take them up. */
+/** A kept capture's record as it was: waiting for Curio, or failed with what went wrong. */
+const keptRecord = (e) => ({ ...e.rec, ...(e.why === 'failed' ? { state: 'failed', message: e.message } : { state: 'waiting' }) })
+
+/** Captures the queue kept through a restart or a reload: their records again, and the sender told to take up those that wait. */
 async function resumeQueue() {
   const entries = await queue.all().catch(() => [])
-  if (!entries.length) return keepAlive()
-  for (const e of entries) if (!(await store.getCapture(e.id))) await store.putCapture({ ...e.rec, state: 'waiting' })
+  for (const e of entries) if (!(await store.getCapture(e.id))) await store.putCapture(keptRecord(e))
+  if (!entries.some((e) => e.why !== 'failed')) return keepAlive()
   await ensureSender()
   await sendToSender({ type: M.resume, conn: await store.conn() }).catch(() => {})
 }
@@ -110,6 +113,14 @@ async function removeQueued(ids) {
       await show(gone, 'error', S.removed)
     }
   }
+}
+
+/** Options' Choose: the panel for a capture that failed, with the bytes kept for it. */
+async function chooseQueued(id, windowId) {
+  const e = await queue.get(id)
+  if (!e) throw new Error(S.copyNotKept)
+  if (!(await store.getCapture(id))) await store.putCapture(keptRecord(e))
+  await openPanel(id, windowId)
 }
 
 /** Pages open before the extension was installed or updated get its content script now, so their first right click is read as well. */
@@ -750,8 +761,8 @@ function senderIdle(since, shot) {
   const go = async () => {
     const idle = (await store.settings()).senderIdle || 60000
     if (since < idle || shot < 5 * idle || Date.now() - senderUsed < idle) return
-    // a screenshot the panel may still send lives only in the sender
-    if ((await store.allCaptures()).some((rec) => rec.draft?.shot && !cap.FINAL.has(rec.state) && Date.now() - rec.at < 30 * 60 * 1000)) return
+    // a screenshot the panel may still send, or save another copy of, lives only in the sender
+    if ((await store.allCaptures()).some((rec) => rec.draft?.shot && (rec.existing || !cap.FINAL.has(rec.state)) && Date.now() - rec.at < 30 * 60 * 1000)) return
     await chrome.offscreen.closeDocument().catch(() => {})
   }
   senderTurn = senderTurn.then(go, go).catch(() => {})
@@ -854,11 +865,15 @@ async function onProgress(msg) {
     dropRule(rec)
     rec = cap.advance(rec, 'waiting', { ruleId: undefined })
     await store.putCapture(rec)
-    await show(rec, 'warn', msg.why === 'unknown' ? S.retrying : S.off, { actions: [{ id: 'launch', label: S.openCurio }], keep: true })
+  }
+  if (msg.state === 'waiting' && (rec.shownWhy !== msg.why || !!rec.unsaved !== !!msg.unsaved)) {
+    rec = { ...rec, shownWhy: msg.why, unsaved: !!msg.unsaved }
+    await store.putCapture(rec)
+    await show(rec, 'warn', msg.unsaved ? S.offUnsaved : msg.why === 'unknown' ? S.retrying : S.off, { actions: [{ id: 'launch', label: S.openCurio }], keep: true })
   }
   if (msg.state === 'sending' && (rec.state === 'fetching' || rec.state === 'waiting')) {
     const resumed = rec.state === 'waiting'
-    rec = cap.advance(rec, 'sending')
+    rec = cap.advance(rec, 'sending', { shownWhy: undefined })
     await store.putCapture(rec)
     if (resumed) await show(rec, 'busy', S.sending(await where(rec)))
   }
@@ -875,10 +890,11 @@ async function onDone(msg) {
   if (!rec || cap.FINAL.has(rec.state)) return
   dropRule(rec)
   if (msg.state !== 'failed' && (rec.state === 'fetching' || rec.state === 'waiting')) rec = cap.advance(rec, 'sending')
-  rec = cap.advance(rec, msg.state, { ids: msg.ids, message: msg.message, handed: msg.handed, dropped: msg.dropped, ruleId: undefined, ...(msg.folders ? { dest: { ...rec.dest, folders: msg.folders, folderPaths: undefined } } : {}) })
+  rec = cap.advance(rec, msg.state, { ids: msg.ids, existing: !!msg.existing && cap.asksFiling({ ...rec, dest: msg.folders ? { ...rec.dest, folders: msg.folders } : rec.dest }), unsaved: undefined, shownWhy: undefined, message: msg.message, handed: msg.handed, dropped: msg.dropped, ruleId: undefined, ...(msg.folders ? { dest: { ...rec.dest, folders: msg.folders, folderPaths: undefined } } : {}) })
   await store.putCapture(rec)
   const place = await where(rec)
-  if (rec.state === 'added') await show(rec, 'ok', S.added(place))
+  if (rec.existing) await show(rec, 'warn', S.existing, { actions: [{ id: 'file', label: S.fileExisting }, { id: 'copy', label: S.keepCopy }] })
+  else if (rec.state === 'added') await show(rec, 'ok', S.added(place))
   else if (rec.state === 'queued') await show(rec, 'ok', S.sent(place))
   else if (rec.state === 'handed') await show(rec, 'ok', S.handed(rec.handed?.[0]?.plugin || 'a plugin'))
   else if (rec.state === 'unknown') await show(rec, 'warn', S.unknown)
@@ -886,7 +902,7 @@ async function onDone(msg) {
     const actions = []
     if (rec.mode === 'file' && /^https?:/i.test(rec.draft.candidates[0] || rec.draft.src)) actions.push({ id: 'link', label: S.saveAsLink })
     actions.push({ id: 'choose', label: S.choose })
-    await show(rec, 'error', S.failed(rec.message), { sub: msg.conn === 'off' ? S.offMore : undefined, actions })
+    await show(rec, 'error', S.failed(rec.message), { sub: msg.notKept ? S.copyNotKept : msg.conn === 'off' ? S.offMore : undefined, actions })
     if (msg.needsPanel) await openPanel(rec.id, await windowOf(rec.tabId), rec.tabId)
   }
 }
@@ -901,9 +917,43 @@ async function toastAction(msg, sender) {
     rec = cap.again(rec, { mode: 'link', draft: { ...rec.draft, src: url } })
     await store.putCapture(rec)
     await dispatch(rec)
+  } else if (msg.action === 'file' && rec.existing) {
+    await fileExisting(rec.id).catch((e) => show(rec, 'error', e.message || String(e), { actions: [{ id: 'file', label: S.tryAgain }] }))
+  } else if (msg.action === 'copy' && rec.existing) {
+    const copy = cap.copyOf(rec)
+    await store.putCapture(copy)
+    await dispatch(copy)
   } else if (msg.action === 'choose') {
     await openPanel(rec.id, sender.tab?.windowId ?? null, sender.tab?.id ?? null)
   }
+}
+
+/** Gives the item a capture turned out to be the folders and tags asked for, and the details it has none of. */
+async function fileExisting(id) {
+  let rec = await store.getCapture(id)
+  if (!rec?.existing || !rec.ids?.length) throw new Error('That capture is gone')
+  const { library, folders, tags, annotation, rating, favorite, explicit, fields } = cap.placeOf(rec)
+  const conn = await store.conn()
+  const curio = client(conn)
+  const ids = rec.ids
+  const [item] = await curio.item.getMany({ library, ids })
+  if (!item) throw new Error('That item is gone')
+  const had = new Set(Object.entries(item.fields || {}).filter(([, v]) => v != null && v !== '').map(([k]) => k))
+  const lacking = Object.entries(fields || {}).filter(([k, v]) => v != null && v !== '' && !had.has(k))
+  const update = {
+    ...(annotation && !item.annotation?.trim() ? { annotation } : {}),
+    ...(rating && !item.rating ? { rating } : {}),
+    ...(favorite ? { favorite } : {}),
+    ...(explicit ? { explicit } : {}),
+    ...(lacking.length ? { fields: Object.fromEntries(lacking) } : {}),
+  }
+  if (folders.length) await curio.item.addToFolders({ library, ids, folders })
+  if (tags.length) await curio.item.addTags({ library, ids, tags })
+  if (Object.keys(update).length) await curio.item.update({ library, ids, ...update })
+  rec = { ...rec, existing: false }
+  await store.putCapture(rec)
+  await show(rec, 'ok', S.added(await where(rec)))
+  return { ok: true }
 }
 
 /** A capture the panel made from a drop or a paste. */
@@ -931,7 +981,7 @@ async function sendFromPanel(msg) {
   const mode = e.mode === 'link' || e.mode === 'file' ? e.mode : rec.mode
   // one already saved is saved again as a capture of its own
   // as asked for again: a file the library holds already is added anyway
-  const base = rec.state === 'new' || rec.state === 'failed' ? rec : { ...cap.make({ draft: rec.draft, dest: null, trigger: 'panel', tabId: rec.tabId, frameId: rec.frameId }), replaces: rec.id, force: true }
+  const base = rec.state === 'new' || rec.state === 'failed' ? rec : cap.copyOf(rec)
   rec = { ...cap.again(base, { draft, dest, mode }), from: 'panel', asked: null }
   await store.putCapture(rec)
   await dispatch(rec)
@@ -1080,6 +1130,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return answer(launch(sender.tab?.id ?? null).then(() => true))
     case M.queueRemove:
       return answer(removeQueued(Array.isArray(msg.ids) ? msg.ids.map(String) : []).then(() => true))
+    case M.queueChoose:
+      return answer(chooseQueued(String(msg.id), sender.tab?.windowId ?? null).then(() => true))
+    case M.captureFile:
+      return answer(fileExisting(String(msg.id)))
     case M.captureGet:
       return answer(store.getCapture(String(msg.id)))
     case M.frameGrant:

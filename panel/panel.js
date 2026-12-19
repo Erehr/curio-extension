@@ -688,6 +688,7 @@ function setCapture(rec) {
   folderActive = -1
   folderKeyNav = false
   what = { capture: rec }
+  askExisting(!!rec.existing)
   const d = rec.draft
   const preview = $('preview')
   preview.replaceChildren(glyph(d.kind))
@@ -873,7 +874,28 @@ function updateSend() {
   $('send').disabled = !what || !lib || lib.state === 'offline' || !!sending || (!!what.file && what.file.size > fileLimit())
 }
 
+/** The item was in the library already: its details can be added to it, and Send keeps another copy. */
+function askExisting(on) {
+  $('existing').hidden = !on
+  $('existingText').textContent = S.existing
+  $('fileExisting').textContent = S.fileExisting
+  $('send').textContent = on ? S.keepCopy : 'Send'
+}
+
+async function fileExisting() {
+  const id = what?.capture?.id
+  if (!id) return
+  $('fileExisting').disabled = true
+  const r = await chrome.runtime.sendMessage({ type: M.captureFile, id }).catch((e) => ({ error: e.message }))
+  $('fileExisting').disabled = false
+  if (r?.error) return status(r.error, 'error')
+  askExisting(false)
+  status(S.added(dst.label(what.capture.dest, libs, lists.folders)), 'ok')
+  done()
+}
+
 function reset() {
+  askExisting(false)
   what = null
   folderActive = -1
   folderKeyNav = false
@@ -976,15 +998,19 @@ async function send() {
 function onCaptureState(msg) {
   const rec = msg.capture
   if (!rec || (rec.id !== sending && rec.replaces !== sending)) return
-  const tone = rec.state === 'failed' ? 'error' : rec.state === 'unknown' ? 'error' : FINAL.has(rec.state) ? 'ok' : ''
-  status(msg.text || rec.state, tone)
-  $('launchInline').hidden = !(rec.state === 'waiting' && (msg.text === S.off || msg.text === S.noAnswer))
+  const tone = rec.state === 'failed' || rec.state === 'unknown' ? 'error' : FINAL.has(rec.state) ? 'ok' : ''
+  // the banner says it, with what can be done about it
+  status(rec.existing ? '' : msg.text || rec.state, tone)
+  $('launchInline').hidden = !(rec.state === 'waiting' && [S.off, S.offUnsaved, S.noAnswer].includes(msg.text))
   if (!FINAL.has(rec.state)) return
   sending = null
   // a panel that stays open may show another capture by now, which the answer leaves alone
   const mine = !what || what.capture?.id === rec.id || what.capture?.id === rec.replaces
-  if (rec.state === 'failed' || rec.state === 'unknown') {
-    if (mine) what = { capture: rec }
+  if (rec.state === 'failed' || rec.state === 'unknown' || rec.existing) {
+    if (mine) {
+      what = { capture: rec }
+      askExisting(!!rec.existing)
+    }
     updateSend()
   } else {
     recent().then(() => drawFolders())
@@ -1280,6 +1306,7 @@ function wire() {
   $('pair').addEventListener('click', pairFromSetup)
   $('openCurio').addEventListener('click', launchCurio)
   $('launchInline').addEventListener('click', launchCurio)
+  $('fileExisting').addEventListener('click', fileExisting)
   $('useAsked').addEventListener('click', async () => {
     if (!asked) return
     library = asked.library

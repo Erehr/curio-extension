@@ -98,29 +98,73 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
     }, 5000)
   }
 
-  /** What the queue kept from before this context started (a browser restart, an extension reload), held again with the connection the worker gives. */
+  /** What the queue kept from before this context started (a browser restart, an extension reload), held again with the connection the worker gives. One that failed stays where it is until the person sends it again. */
   async function restore(conn) {
     latestConn = conn
-    for (const e of await queue.all()) if (!held.has(e.id) && !resuming.has(e.id)) held.set(e.id, { rec: e.rec, conn, file: e.file })
+    for (const e of await queue.all()) if (e.why !== 'failed' && !held.has(e.id) && !resuming.has(e.id)) held.set(e.id, { rec: e.rec, conn, file: e.file, shot: e.shot, why: e.why, stored: true })
     for (const h of held.values()) h.conn = conn
     onActivity?.()
     if (held.size) watch()
   }
 
+  /** Keeps a screenshot for its capture, half an hour at most and the newest handful. */
+  function keepInMemory(id, blob) {
+    shots.delete(id)
+    shots.set(id, blob)
+    lastShot = Date.now()
+    onActivity?.()
+    setTimeout(() => shots.get(id) === blob && shots.delete(id), 30 * 60 * 1000)
+    // those of captures being sent again are all still needed
+    if (!resuming.size) for (const old of [...shots.keys()].slice(0, Math.max(0, shots.size - 12))) shots.delete(old)
+  }
+
+  /** A link's or page's screenshot, which is its thumbnail rather than its file, and lives only here. */
+  const shotOf = (rec, file) => (!file && rec.draft.shot && shots.get(rec.draft.shot)) || null
+
   /** Keeps a capture until Curio answers, in the queue as well, so it outlasts this context. */
   async function hold(rec, conn, file, why, finish) {
-    const size = file?.blob?.size || 0
+    const shot = shotOf(rec, file)
+    const size = file?.blob?.size || shot?.size || 0
     const kept = (await queue.size().catch(() => 0)) - ((await queue.get(rec.id).catch(() => null))?.size || 0)
     if (kept + size > MAX_HELD) return finish('failed', { message: S.heldFull })
-    try {
-      await queue.put({ id: rec.id, rec, file, size, at: Date.now(), why })
-    } catch (e) {
-      console.error(e)
-    }
-    held.set(rec.id, { rec, conn: latestConn || conn, file })
+    const stored = await store({ id: rec.id, rec, file, shot, size, at: Date.now(), why })
+    held.set(rec.id, { rec, conn: latestConn || conn, file, shot, why, stored })
     onActivity?.()
-    report(M.progress, rec.id, { state: 'waiting', why })
+    report(M.progress, rec.id, { state: 'waiting', why, unsaved: !stored })
     watch()
+  }
+
+  /** Writes an entry to the queue; false when the browser refused it, so nobody is told it is safe. */
+  const store = (entry) => queue.put(entry).then(() => true, (e) => (console.error(e), false))
+
+  /** What the queue couldn't take is offered to it again, as room may have been made since. */
+  async function storeAgain() {
+    for (const [id, h] of held) {
+      if (h.stored !== false || !(await store({ id, rec: h.rec, file: h.file, shot: h.shot, size: h.file?.blob?.size || h.shot?.size || 0, at: Date.now(), why: h.why }))) continue
+      // sent or removed meanwhile
+      if (held.get(id) !== h) await queue.drop(id).catch(() => {})
+      else {
+        h.stored = true
+        report(M.progress, id, { state: 'waiting', why: h.why, unsaved: false })
+      }
+    }
+  }
+
+  /** Keeps the bytes of a capture that failed, as the page they came from may be gone; false when they couldn't be kept. */
+  async function keepFailed(rec, file, message) {
+    const shot = shotOf(rec, file)
+    if (!file && !shot) return true
+    const size = file?.blob.size || shot.size
+    const others = (await queue.size().catch(() => 0)) - ((await queue.get(rec.id).catch(() => null))?.size || 0)
+    return others + size <= MAX_HELD && store({ id: rec.id, rec, file, shot, size, at: Date.now(), why: 'failed', message })
+  }
+
+  /** The bytes kept when a capture failed, under the name it has now; its screenshot is put back where a new one would be. */
+  async function keptFile(rec) {
+    const e = await queue.get(rec.id).catch(() => null)
+    if (e?.why === 'failed' && e.shot && !shots.has(rec.draft.shot)) keepInMemory(rec.draft.shot, e.shot)
+    const d = rec.draft
+    return e?.why === 'failed' && e.file ? { blob: e.file.blob, name: fileName({ title: d.title || d.pageTitle || (d.shot ? 'Screenshot' : ''), url: /^https?:/i.test(d.src) && !d.shot ? d.src : '', type: e.file.blob.type }) } : null
   }
 
   /** Watches for Curio while captures wait or a launch was asked for, and sends what waited once it answers, however it was started. */
@@ -137,6 +181,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
         await new Promise((r) => setTimeout(r, Date.now() < launchUntil ? 500 : 3000))
         const c = latestConn || held.values().next().value?.conn || conn
         if (!c) break
+        await storeAgain()
         const st = await state(c, 1500)
         if (st.state === 'up') {
           launchUntil = 0
@@ -213,12 +258,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
         bmp.close()
       }
     }
-    shots.set(id, blob)
-    lastShot = Date.now()
-    onActivity?.()
-    setTimeout(() => shots.delete(id), 30 * 60 * 1000)
-    // the oldest go first past a handful
-    for (const old of [...shots.keys()].slice(0, Math.max(0, shots.size - 12))) shots.delete(old)
+    keepInMemory(id, blob)
   }
 
   /** The browser's own fetch: with the browser's sign-ins, except for an address a page's attribute named on another site. */
@@ -313,18 +353,24 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
 
   /**
    * Fetches the bytes Curio can't download while the page still has them, holds the capture when Curio isn't running, and otherwise sends it.
-   * @param {{ file: any } | null} got what an earlier run fetched before it was held
+   * @param {{ file: any, shot?: Blob | null } | null} got what an earlier run fetched before it was held
    */
   async function run(rec, conn, got = null) {
-    const finish = (st, extra = {}) => {
-      queue.drop(rec.id).catch(() => {})
-      return report(M.done, rec.id, { state: st, ...extra })
+    let file = got ? got.file : null
+    if (got?.shot && !shots.has(rec.draft.shot)) keepInMemory(rec.draft.shot, got.shot)
+    const finish = async (st, extra = {}) => {
+      // another copy of a screenshot can only come from here
+      if (extra.existing && file && rec.draft.shot) keepInMemory(rec.draft.shot, file.blob)
+      const kept = st !== 'failed' || (await keepFailed(rec, file, extra.message))
+      if (st !== 'failed') queue.drop(rec.id).catch(() => {})
+      return report(M.done, rec.id, { state: st, ...extra, ...(kept ? {} : { notKept: true }) })
     }
     try {
+      const before = !got && (rec.via === 'bytes' || rec.draft.shot) ? await keptFile(rec) : null
+      if (before && rec.via === 'bytes') file = before
       const st = await state(conn)
-      if (st.state === 'refused' || st.state === 'no-token') return finish('failed', { message: st.state === 'refused' ? S.refused : S.noToken, conn: st.state })
-      let file = got ? got.file : null
-      if (!got && rec.via === 'bytes') {
+      if (st.state === 'refused' || st.state === 'no-token') return await finish('failed', { message: st.state === 'refused' ? S.refused : S.noToken, conn: st.state })
+      if (!got && !before && rec.via === 'bytes') {
         report(M.progress, rec.id, { state: 'fetching' })
         file = await bytes(rec)
         if (!file && !rec.urls?.length) return finish('failed', { message: 'Couldn\'t get the file' })
@@ -387,12 +433,12 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
         if (e && e.code === 'network') return hold({ ...rec, called: true }, conn, file, 'unknown', finish)
         return finish('failed', { message: e && e.message ? e.message : String(e), ...extra })
       }
-      const o = outcome(answer)
+      const o = outcome(answer, !!rec.called)
       // Fallback for older Curio builds that don't accept `thumbnail` on add calls yet.
       if (shot && !inlineThumb && o.ids?.length) await curio.item.setThumbnail({ library, ids: o.ids, data: await dataUrl(shot) }).catch((e) => console.error(e))
-      finish(o.state, { ...o, via: op, ...extra })
+      await finish(o.state, { ...o, via: op, ...extra })
     } catch (e) {
-      finish('failed', { message: e && e.message ? e.message : String(e) })
+      await finish('failed', { message: e && e.message ? e.message : String(e) })
     }
   }
 

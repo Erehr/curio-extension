@@ -3,7 +3,7 @@
 // node tools/ext.mjs                     Edge, headless
 // node tools/ext.mjs --chrome            Chrome instead
 // node tools/ext.mjs --show              a visible window
-// node tools/ext.mjs --only plain,svg    these cases only; `collect` runs the page's own gestures (Alt+click, the drop zone, shortcuts, screenshots)
+// node tools/ext.mjs --only plain,svg    these cases only; `collect` runs the page's own gestures (Alt+click, the drop zone, shortcuts, screenshots), `kept` what the library holds already and what failed; also rules, note, side and fields
 // node tools/ext.mjs --shots <dir>       pictures of the panel and of a toast
 // EXT_SHOTS=<dir> node tools/ext.mjs --only side   pictures of the side panel's folders and of the drag card turned into the form, with no others
 // node tools/ext.mjs --one               the first library only, not the second library before it
@@ -120,6 +120,12 @@ async function opened(f) {
       await sleep(2000)
     }
   }
+}
+
+/** Destinations as the extension remembers them after a save into the fixtures: the last one, and the library's own folders, which the next save starts from. */
+function destOf(ctx, rules = [FOLLOW]) {
+  const kept = { folders: [ctx.fixtures], tags: [ctx.runTag] }
+  return { last: { library: ctx.library, ...kept }, recents: [], perLibrary: { [ctx.library]: kept }, aliases: {}, recentTags: [], rules }
 }
 
 /** Deletes for good the items saved from `url`. */
@@ -775,9 +781,13 @@ async function collectMore(browser, id, curio, ctx) {
     const panel = await attach(browser, opened.targetId)
     const shown = await until(() => panel.eval(`!!document.querySelector('#preview img') && document.getElementById('what').title`), 15000)
     check('Screenshot with no destination: the panel shows it', !!shown && shown.includes('Collect fixtures'), shown)
-    await until(() => panel.eval(`!!document.querySelector('#folders [data-id="${ctx.fixtures}"]')`), 30000)
-    await panel.eval(`(() => { const r = document.querySelector('#folders [data-id="${ctx.fixtures}"]'); r.click(); if (!document.querySelector('#folders [data-id="${ctx.fixtures}"]').classList.contains('on')) document.querySelector('#folders [data-id="${ctx.fixtures}"]').click(); document.getElementById('send').click() })()`)
-    const status = await panelStatus(panel)
+    // with no last library the panel starts at the first one, which may be another
+    await until(() => panel.eval(`[...document.getElementById('library').options].some((o) => o.value === ${JSON.stringify(ctx.library)})`), 15000)
+    await panel.eval(`(() => { const l = document.getElementById('library'); if (l.value !== ${JSON.stringify(ctx.library)}) { l.value = ${JSON.stringify(ctx.library)}; l.dispatchEvent(new Event('change')) } })()`)
+    const there = await until(() => panel.eval(`!!document.querySelector('#folders [data-id="${ctx.fixtures}"]')`), 30000)
+    check('Screenshot with no destination: the chosen library shows its folders', !!there)
+    if (there) await panel.eval(`(() => { const row = () => document.querySelector('#folders [data-id="${ctx.fixtures}"]'); if (!row().classList.contains('on')) row().click(); document.getElementById('send').click() })()`)
+    const status = there ? await panelStatus(panel) : null
     const rec = await record(options, waiting.id)
     const item = await itemOf(rec)
     check('Screenshot with no destination: Send saves it', status?.includes(' ok|') && rec?.state === 'added' && item?.ext === 'png', `${status} ${rec?.state} ${rec?.message || ''} ${item?.ext}`)
@@ -793,10 +803,9 @@ async function collectMore(browser, id, curio, ctx) {
 async function ruleChecks(browser, id, curio, ctx) {
   console.log('-- site rules, the pointer, the sender')
   const options = await browser.open(`chrome-extension://${id}/options/options.html`)
-  const last = { library: ctx.library, folders: [ctx.fixtures], tags: [ctx.runTag] }
   const tag = 'rule-' + ctx.runTag
   const rule = { id: 'run-rule', name: 'Run rule', matching: 'all', conditions: [{ field: 'site', op: 'is', value: '127.0.0.1' }, { field: 'kind', op: 'is', value: 'image' }], library: ctx.library, folders: [ctx.fixtures], tags: [tag], tagsFrom: '#ruleTags span' }
-  const setRules = (rules) => options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify({ last, recents: [], perLibrary: {}, aliases: {}, recentTags: [], rules })} })`)
+  const setRules = (rules) => options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify(destOf(ctx, rules))} })`)
   await setRules([FOLLOW, rule])
   check('Rules: Options lists them', !!(await until(async () => {
     await options.eval('location.reload()').catch(() => {})
@@ -827,7 +836,7 @@ async function ruleChecks(browser, id, curio, ctx) {
   const byRule = await w.next('alt')
   const tags = ((await itemOf(byRule))?.tags || []).map((t) => t.toLowerCase())
   check('Rules: a quick save takes the rule\'s place and tags, and the page\'s from its selector', byRule?.state === 'added' && byRule.from === 'rule' && tags.includes(tag) && tags.includes('red') && tags.includes('blue sky') && tags.filter((t) => t === 'red').length === 1, `${byRule?.state} ${byRule?.from} ${JSON.stringify(tags)}`)
-  check('Rules: the last destination stays as it was', (await lastNow()) === JSON.stringify(last), await lastNow())
+  check('Rules: the last destination stays as it was', (await lastNow()) === JSON.stringify(destOf(ctx).last), await lastNow())
 
   await setRules([FOLLOW, { ...rule, ask: true }])
   await sleep(300)
@@ -897,7 +906,7 @@ async function fieldChecks(browser, id, curio, ctx) {
   // sent as bytes, so the answer names the item at once
   const settings = await options.eval('chrome.storage.local.get("settings").then((s) => s.settings)')
   await options.eval(`chrome.storage.local.set({ settings: { ...${JSON.stringify(settings)}, browserDownload: true } })`)
-  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify({ last: { library: ctx.library, folders: [ctx.fixtures], tags: [ctx.runTag] }, recents: [], perLibrary: {}, aliases: {}, recentTags: [], rules: [FOLLOW] })} })`)
+  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify(destOf(ctx))} })`)
   const pageUrl = `http://127.0.0.1:${WEB}/collect.html?fields=${ctx.runTag}`
   const page = await browser.open(pageUrl)
   const w = await watchTab(options, pageUrl)
@@ -949,7 +958,7 @@ async function sideChecks(browser, id, curio, ctx) {
   console.log('-- the side panel')
   const options = await browser.open(`chrome-extension://${id}/options/options.html`)
   const settings = await options.eval('chrome.storage.local.get("settings").then((s) => s.settings)')
-  await options.eval(`chrome.storage.local.set({ settings: { ...${JSON.stringify(settings)}, browserDownload: true }, dest: ${JSON.stringify({ last: { library: ctx.library, folders: [ctx.fixtures], tags: [ctx.runTag] }, recents: [], perLibrary: {}, aliases: {}, recentTags: [], rules: [FOLLOW] })} })`)
+  await options.eval(`chrome.storage.local.set({ settings: { ...${JSON.stringify(settings)}, browserDownload: true }, dest: ${JSON.stringify(destOf(ctx))} })`)
   const pageUrl = `http://127.0.0.1:${WEB}/collect.html?side=${ctx.runTag}`
   const page = await browser.open(pageUrl)
   const w = await watchTab(options, pageUrl)
@@ -1097,7 +1106,7 @@ async function sideChecks(browser, id, curio, ctx) {
 async function noteChecks(browser, id, curio, ctx) {
   console.log('-- links: no note, already in Curio')
   const options = await browser.open(`chrome-extension://${id}/options/options.html`)
-  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify({ last: { library: ctx.library, folders: [ctx.fixtures], tags: [ctx.runTag] }, recents: [], perLibrary: {}, aliases: {}, recentTags: [], rules: [FOLLOW] })} })`)
+  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify(destOf(ctx))} })`)
   const pageUrl = `http://127.0.0.1:${WEB}/collect.html?note=${ctx.runTag}`
   const page = await browser.open(pageUrl)
   const w = await watchTab(options, pageUrl)
@@ -1118,12 +1127,70 @@ async function noteChecks(browser, id, curio, ctx) {
   await options.close()
 }
 
+/** What a save the library can't simply take leaves: a file it holds already, and one that failed after the browser read it. */
+async function keptChecks(browser, id, curio, ctx) {
+  console.log('-- already in Curio, and a save that failed')
+  const options = await browser.open(`chrome-extension://${id}/options/options.html`)
+  const settings = await options.eval('chrome.storage.local.get("settings").then((s) => s.settings)')
+  // read by the browser, as what only the page has is
+  await options.eval(`chrome.storage.local.set({ settings: { ...${JSON.stringify(settings)}, browserDownload: true }, dest: ${JSON.stringify(destOf(ctx))} })`)
+  const other = await ensurePath(curio, ctx.library, ['Ext', 'Second'])
+  const pageUrl = `http://127.0.0.1:${WEB}/collect.html?kept=${ctx.runTag}`
+  const page = await browser.open(pageUrl)
+  const w = await watchTab(options, pageUrl)
+  await sleep(500)
+  const at = (sel) => page.eval(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`)
+  const message = (m) => options.eval(`chrome.runtime.sendMessage(${JSON.stringify(m)})`)
+  const item = (uid) => curio.item.get({ library: ctx.library, id: uid })
+  const foldersOf = async (uid) => (await item(uid)).folders.map((f) => f.id).sort().join()
+
+  await altClick(page, await at('#pic'))
+  const first = await w.next('alt')
+  const to = { ...destOf(ctx), last: { library: ctx.library, folders: [other], tags: ['second'] }, perLibrary: { [ctx.library]: { folders: [other], tags: ['second'] } } }
+  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify(to)} })`)
+  await altClick(page, await at('#pic'))
+  const again = await w.next('alt')
+  check('Already in Curio: a file sent to another folder says so and changes nothing yet', first?.state === 'added' && again?.existing === true && again.ids?.[0] === first.ids[0] && (await foldersOf(first.ids[0])) === String(ctx.fixtures), `${first?.state} ${again?.state} ${again?.existing} ${JSON.stringify(again?.ids)}`)
+  check('Already in Curio: the page says it, with what can be done', !!(await until(() => noteSays(page, 'Already in Curio'), 5000)) && (await noteSays(page, 'Add details to it')) && (await noteSays(page, 'Save another copy')))
+  if (again?.existing) {
+    await message({ type: 'capture.file', id: again.id })
+    const filed = await item(first.ids[0])
+    check('Already in Curio: its details go to the one the library holds', (await foldersOf(first.ids[0])) === [ctx.fixtures, other].sort().join() && filed.tags.some((t) => (t.name || t) === 'second'), JSON.stringify({ folders: filed.folders, tags: filed.tags }))
+  }
+
+  // a folder that isn't there fails the add once the browser has read the picture
+  await page.eval(`(() => { const p = document.getElementById('pic'); p.src = p.src + '-failed'; return new Promise((r) => (p.onload = () => r(true))) })()`)
+  const src = await page.eval(`document.getElementById('pic').src`)
+  const reads = () => served.filter((r) => src.endsWith(r.path)).length
+  await rightClick(page, await at('#pic'))
+  await message({ type: 'menu.click', tabId: w.tabId, ask: true, info: { menuItemId: 'ask', mediaType: 'image', srcUrl: src, pageUrl, frameId: 0 } })
+  const asked = await w.next('menu', 15000, (s) => s === 'new')
+  if (!asked) check('A failed save: the panel opens on the picture', false)
+  else {
+    await message({ type: 'capture.send', id: asked.id, dest: { library: ctx.library, folders: [2 ** 40], tags: [] }, edits: {} })
+    const failed = await until(async () => { const r = await record(options, asked.id); return r?.state === 'failed' ? r : null }, 30000, 300)
+    const lists = await browser.open(`chrome-extension://${id}/options/options.html`)
+    const row = await until(() => lists.eval(`[...document.querySelectorAll('#queue li')].map((l) => l.textContent).find((t) => t.includes('Choose')) || null`), 10000)
+    check('A failed save: Options keeps it, with Choose and Remove', !!failed && !!row && row.includes('Remove'), `${failed?.state} ${failed?.message} ${row}`)
+    await lists.close()
+    const before = reads()
+    await message({ type: 'capture.send', id: asked.id, dest: { library: ctx.library, folders: [other], tags: [] }, edits: {} })
+    const sent = await until(async () => { const r = await record(options, asked.id); return r?.state === 'added' ? r : null }, 30000, 300)
+    check('A failed save: sent again with the bytes kept, not read from the page again', !!sent && reads() === before && (await item(sent.ids[0])).width === 300, `${sent?.state} ${before} ${reads()}`)
+    check('A failed save: nothing is kept once it is saved', !!(await until(() => options.eval(`new Promise((r) => { const o = indexedDB.open('curio'); o.onsuccess = () => { const db = o.result; const q = db.transaction(db.objectStoreNames[0]).objectStore(db.objectStoreNames[0]).count(); q.onsuccess = () => (db.close(), r(q.result === 0)) } })`), 5000)))
+  }
+  for (const t of (await browser.send('Target.getTargets')).targetInfos) if (t.url.includes('/panel/panel.html') && !t.url.includes('frame=1')) await browser.send('Target.closeTarget', { targetId: t.targetId }).catch(() => {})
+  await options.eval(`chrome.storage.local.set({ settings: ${JSON.stringify(settings)}, dest: ${JSON.stringify(destOf(ctx))} })`)
+  await page.close()
+  await options.close()
+}
+
 /** Saves from the page's own gestures: Alt+click, the drop zone, the button on pictures, the shortcuts and screenshots. */
 async function collect(browser, id, curio, ctx) {
   console.log('-- collecting from the page')
   // its own options page: one opened before extras() reloaded the extension is gone
   const options = await browser.open(`chrome-extension://${id}/options/options.html`)
-  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify({ last: { library: ctx.library, folders: [ctx.fixtures], tags: [ctx.runTag] }, recents: [], perLibrary: {}, aliases: {}, recentTags: [], rules: [FOLLOW] })} })`)
+  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify(destOf(ctx))} })`)
   // addresses of its own: earlier steps saved the plain ones, which would now be "already in Curio"
   const pageUrl = `http://127.0.0.1:${WEB}/collect.html?collect=${ctx.runTag}`
   const page = await browser.open(pageUrl)
@@ -1222,7 +1289,8 @@ async function collect(browser, id, curio, ctx) {
   await run('save-page')
   const asShot = await viaForm('command', `document.getElementById('asLink').checked = false`)
   const asShotItem = await itemOf(asShot.rec)
-  check('Save page with Save as link unchecked: the screenshot is saved, named after the page', asShot.rec?.state === 'added' && asShotItem?.ext === 'png' && asShotItem.name.startsWith('Collect fixtures') && asShotItem.url === pageUrl, `${asShot.rec?.state} ${asShotItem?.ext} ${asShotItem?.name} ${asShotItem?.url}`)
+  // no downloader takes the page, so Curio keeps its address
+  check('Save page with Save as link unchecked: its address goes to the downloaders, and the screenshot isn\'t saved as a file', asShot.rec?.state === 'added' && asShot.rec.mode === 'file' && asShotItem?.ext === 'url' && asShotItem.url === pageUrl, `${asShot.rec?.state} ${asShot.rec?.mode} ${asShotItem?.ext} ${asShotItem?.name} ${asShotItem?.url}`)
   // an address of its own, as the page's own is in the library by now
   await page.eval(`history.replaceState(null, '', location.href + '&all=1'), true`)
   await run('save-page-all')
@@ -1234,7 +1302,7 @@ async function collect(browser, id, curio, ctx) {
   // the toolbar button's menu, opened as a page: its entries, the drag card's switch, and an entry run for the tab it was opened over
   const popup = await browser.open(`chrome-extension://${id}/popup/popup.html`)
   const entries = await until(() => popup.eval(`[...document.querySelectorAll('.item .label')].map((e) => e.textContent).join('|')`), 5000)
-  check('Toolbar menu: its entries', entries === 'Open|Save page as link|Screenshot area|Screenshot|Mode|Position|Options', entries)
+  check('Toolbar menu: its entries', entries === 'Open side panel|Save page as link|Screenshot area|Screenshot|Mode|Options', entries)
   const pick = (m) => popup.eval(`(() => { const s = document.querySelector('.item select'); s.value = '${m}'; s.dispatchEvent(new Event('change')) })()`)
   const modeIs = (drag, hover) => until(() => options.eval(`chrome.storage.local.get('settings').then((s) => s.settings.drag === ${drag} && s.settings.hover === ${hover})`), 3000)
   await pick('button')
@@ -1516,7 +1584,7 @@ async function pairPanel(browser, id, port) {
 /** 200 MB: Curio downloads it, and a library no window holds adds it. */
 async function largeFile(browser, id, options, curio, ctx) {
   console.log('-- a 200 MB file')
-  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify({ last: { library: ctx.library, folders: [ctx.fixtures], tags: [ctx.runTag] }, recents: [], perLibrary: {}, aliases: {}, recentTags: [], rules: [FOLLOW] })} })`)
+  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify(destOf(ctx))} })`)
   const pageUrl = `http://127.0.0.1:${WEB}/big.html`
   const page = await browser.open(pageUrl)
   await sleep(500)
@@ -1619,9 +1687,8 @@ const PAGE_LIST = [
 async function pass(browser, id, options, curio, ctx, hooks) {
   console.log(`-- into ${ctx.libraryName}`)
   // a quick save starts at All, untagged, unless the person keeps the last folders and tags: the fixtures count on both
-  const kept = { folders: [ctx.fixtures], tags: [ctx.runTag] }
   await options.eval(`chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...settings, rememberFolder: 'always', keepTags: true } }))`)
-  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify({ last: { library: ctx.library, ...kept }, recents: [], perLibrary: { [ctx.library]: kept }, aliases: {}, recentTags: [], rules: [FOLLOW] })} })`)
+  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify(destOf(ctx))} })`)
   let last = null
   for (const p of PAGE_LIST) {
     const pageUrl = `http://${p.host || '127.0.0.1'}:${WEB}/${p.file}`
@@ -1695,6 +1762,7 @@ try {
   }
   if (!opt.only || opt.only.includes('rules')) await ruleChecks(browser, id, curio, ctxOf(firstLib, firstFixtures))
   if (!opt.only || opt.only.includes('note')) await noteChecks(browser, id, curio, ctxOf(firstLib, firstFixtures))
+  if (!opt.only || opt.only.includes('kept')) await keptChecks(browser, id, curio, ctxOf(firstLib, firstFixtures))
   if (!opt.only || opt.only.includes('side')) await sideChecks(browser, id, curio, ctxOf(firstLib, firstFixtures))
   if (!opt.only || opt.only.includes('fields')) await fieldChecks(browser, id, curio, ctxOf(firstLib, firstFixtures))
   if (!opt.only) await startCurio(browser, id, curio, ctxOf(firstLib, firstFixtures))

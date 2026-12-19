@@ -89,7 +89,7 @@ async function pairHere() {
 
 const mb = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`)
 
-/** What waits for Curio, on this computer only: an address for Curio to download, or the bytes the browser read. */
+/** What waits for Curio or failed, on this computer only: an address for Curio to download, or the bytes the browser read. */
 async function waiting() {
   const list = await queue.all().catch(() => [])
   const box = $('queue')
@@ -99,12 +99,20 @@ async function waiting() {
     const li = document.createElement('li')
     const what = document.createElement('span')
     const d = e.rec.draft || {}
-    what.textContent = `${d.title || d.pageTitle || d.src || e.id} · ${e.size ? mb(e.size) : 'address'}${e.why === 'unknown' ? ' · no answer' : ''}`
+    what.textContent = `${d.title || d.pageTitle || d.src || e.id} · ${e.size ? mb(e.size) : 'address'}${e.why === 'unknown' ? ' · no answer' : e.why === 'failed' ? ` · ${S.failed(e.message)}` : ''}`
     const del = document.createElement('button')
     del.type = 'button'
     del.textContent = 'Remove'
     del.addEventListener('click', () => remove([e.id]))
-    li.append(what, del)
+    li.append(what)
+    if (e.why === 'failed') {
+      const choose = document.createElement('button')
+      choose.type = 'button'
+      choose.textContent = S.choose
+      choose.addEventListener('click', () => chrome.runtime.sendMessage({ type: M.queueChoose, id: e.id }))
+      li.append(choose)
+    }
+    li.append(del)
     box.append(li)
   }
   const bytes = list.reduce((n, e) => n + (e.size || 0), 0)
