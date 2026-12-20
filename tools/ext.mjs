@@ -1273,7 +1273,7 @@ async function collect(browser, id, curio, ctx) {
       return f && (await f.eval(`!!document.querySelector('#preview img') && !document.getElementById('send').disabled`).catch(() => false)) ? f : null
     }, 20000)
     if (!panel) return { rec: null, shown: null }
-    const shown = await panel.eval(`({ link: !document.getElementById('asLinkRow').hidden && document.getElementById('asLink').checked, name: document.getElementById('name').value })`)
+    const shown = await panel.eval(`({ row: !document.getElementById('asLinkRow').hidden, intent: document.getElementById('asLinkRow').dataset.intent, checked: document.getElementById('asLink').checked, label: document.getElementById('asLinkLabel').textContent, name: document.getElementById('name').value })`)
     await panel.eval(`${edit}; document.getElementById('send').click(); true`)
     const rec = await next(trigger)
     await until(async () => !(await framedPanel(browser, 'panel')), 5000)
@@ -1284,13 +1284,13 @@ async function collect(browser, id, curio, ctx) {
   const pageForm = await viaForm('command')
   const pageItem = await itemOf(pageForm.rec)
   const pageThumb = await until(() => thumbOf(pageForm.rec), 10000)
-  check('Shortcut: Save the page as a link opens the form on its screenshot, Save as link checked', !!pageForm.shown?.link && pageForm.shown.name.startsWith('Collect fixtures'), JSON.stringify(pageForm.shown))
+  check('Shortcut: Save the page as a link opens the form on its screenshot, Save with downloader unchecked', !!pageForm.shown?.row && pageForm.shown.intent === 'download' && !pageForm.shown.checked && pageForm.shown.label === 'Save with downloader' && pageForm.shown.name.startsWith('Collect fixtures'), JSON.stringify(pageForm.shown))
   check('Shortcut: the page is saved as a link with its screenshot as the thumbnail', pageForm.rec?.state === 'added' && pageItem?.ext === 'url' && pageItem.url === pageUrl && pageThumb > 0, `${pageForm.rec?.state} ${pageItem?.ext} ${pageItem?.url} ${pageThumb}`)
   await run('save-page')
-  const asShot = await viaForm('command', `document.getElementById('asLink').checked = false`)
+  const asShot = await viaForm('command', `document.getElementById('asLink').checked = true`)
   const asShotItem = await itemOf(asShot.rec)
   // no downloader takes the page, so Curio keeps its address
-  check('Save page with Save as link unchecked: its address goes to the downloaders, and the screenshot isn\'t saved as a file', asShot.rec?.state === 'added' && asShot.rec.mode === 'file' && asShotItem?.ext === 'url' && asShotItem.url === pageUrl, `${asShot.rec?.state} ${asShot.rec?.mode} ${asShotItem?.ext} ${asShotItem?.name} ${asShotItem?.url}`)
+  check('Save page with Save with downloader checked: its address goes to the downloaders, and the screenshot isn\'t saved as a file', asShot.rec?.state === 'added' && asShot.rec.mode === 'file' && asShotItem?.ext === 'url' && asShotItem.url === pageUrl, `${asShot.rec?.state} ${asShot.rec?.mode} ${asShotItem?.ext} ${asShotItem?.name} ${asShotItem?.url}`)
   // an address of its own, as the page's own is in the library by now
   await page.eval(`history.replaceState(null, '', location.href + '&all=1'), true`)
   await run('save-page-all')

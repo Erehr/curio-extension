@@ -762,10 +762,13 @@ function setCapture(rec) {
   if (!keepTags) tags = Tags.add(d.tags || [], (rec.ruleTags || []).join(','))
   drawChoices()
   drawTags()
-  // Checked saves a .url bookmark (skipping downloaders); unchecked downloads the file or hands the page URL to Curio's downloaders.
+  // Links and pages default to a .url bookmark so the checkbox opts into Curio's downloaders; files and media default to downloading so it opts into a bookmark.
   const address = /^https?:/i.test(d.src) && !(d.shot && d.kind !== 'page' && d.kind !== 'link')
+  const linkDefault = d.kind === 'link' || d.kind === 'page'
   $('asLinkRow').hidden = !address
-  $('asLink').checked = rec.mode === 'link'
+  $('asLinkRow').dataset.intent = linkDefault ? 'download' : 'link'
+  $('asLinkLabel').textContent = linkDefault ? S.saveWithDownloader : S.saveAsLink
+  $('asLink').checked = linkDefault ? rec.mode === 'file' : rec.mode === 'link'
   asked = rec.asked && rec.asked.reachable && !rec.asked.followed ? rec.asked : null
   $('asked').hidden = !asked
   $('useAsked').hidden = false
@@ -986,7 +989,8 @@ async function send() {
     return
   }
   sending = what.capture.id
-  const mode = $('asLinkRow').hidden ? what.capture.mode : $('asLink').checked ? 'link' : 'file'
+  const intent = $('asLinkRow').dataset.intent
+  const mode = $('asLinkRow').hidden ? what.capture.mode : intent === 'download' ? ($('asLink').checked ? 'file' : 'link') : $('asLink').checked ? 'link' : 'file'
   const r = await chrome.runtime.sendMessage({ type: M.captureSend, id: sending, dest, edits: { title: name, notes, tags: [], rating, favorite, explicit, fields: Choices.patch(choices(), what.capture.draft.fields, values), mode } })
   if (r?.error) {
     sending = null

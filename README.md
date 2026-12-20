@@ -39,7 +39,7 @@
 ### Capture Modes
 | Method | Behavior |
 |---|---|
-| **Right-click › Save to Curio** | Opens the save panel for the clicked image, video, audio, link, or page with library, folders, tags, name, notes, rating, custom choice fields, and *Save as link*. |
+| **Right-click › Save to Curio** | Opens the save panel for the clicked image, video, audio, link, or page with library, folders, tags, name, notes, rating, custom choice fields, and *Save as link* / *Save with downloader*. |
 | **Alt+Click** | Instant quick-save of the image, video, audio, or link under the pointer without triggering the page's click handler. |
 | **Drag card** | Pull any image or link to reveal a floating drop card with your library selector and folder tree — drop on a folder to save immediately, or drop on the top zone to open the full edit panel. Respects elements the page marks `draggable="true"`. |
 | **Hover button** | Optional *Button* mode places a corner save button over images and videos as you hover. |

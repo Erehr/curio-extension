@@ -81,7 +81,7 @@ test('a large file goes by its upload id', () => {
   assert.equal('data' in params, false)
 })
 
-test('a link saves as a bookmark without downloaders, while an unchecked page URL routes to downloaders instead of uploading its thumbnail screenshot', () => {
+test('a link saves as a bookmark without downloaders, while opting into downloader on a page URL routes to downloaders instead of uploading its thumbnail screenshot', () => {
   const { op, params } = callFor(routed({ ...DRAFT, kind: 'link', src: 'https://site.test/other', title: 'Other' }), null)
   assert.equal(op, 'item.add.fromUrls')
   assert.deepEqual([params.urls, params.as, params.handlers, params.name, params.wait], [['https://site.test/other'], 'link', false, 'Other', false])
@@ -93,7 +93,7 @@ test('a link saves as a bookmark without downloaders, while an unchecked page UR
   for (const k of ['referer', 'cookies', 'cookieJar', 'userAgent']) assert.equal(k in withCookies.params, false, `${k} is for downloads, and a link is saved without one`)
   const pageDl = make({ draft: { ...DRAFT, kind: 'page', src: 'https://www.reddit.com/r/test/comments/abc/', candidates: [], shot: 's1', type: 'file' }, dest: DEST, trigger: 'command' })
   const pageRoute = { ...pageDl, ...routeOf(pageDl, { isPrivate: PRIVATE, browser: true }) }
-  assert.equal(pageRoute.via, 'url', 'unchecking Save as link on a page routes its URL to Curio downloaders rather than uploading the screenshot')
+  assert.equal(pageRoute.via, 'url', 'opting into Save with downloader on a page routes its URL to Curio downloaders rather than uploading the screenshot')
   const pageCall = callFor(pageRoute, null, { cookies: 'sid=1', cookieJar: jar })
   assert.equal(pageCall.op, 'item.add.fromUrls')
   assert.equal('as' in pageCall.params, false)
