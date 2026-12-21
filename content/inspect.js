@@ -299,6 +299,10 @@
     return !loadedUrl || stripAnchor(pageUrl) === stripAnchor(loadedUrl)
   }
 
+  // YouTube descriptions are mostly timestamps, sponsor blurbs and outbound links rather than useful notes.
+  const NO_META_NOTES_SITES = new Set(['youtube.com', 'youtu.be', 'youtube-nocookie.com'])
+  C.skipMetaNotes = (url) => NO_META_NOTES_SITES.has(C.siteOf(C.hostOf(url)))
+
   function sourceOf(el, kind) {
     if (kind === 'image' && el.tagName === 'IMG') {
       const img = /** @type {HTMLImageElement} */ (el)
@@ -406,7 +410,7 @@
     else if (kind === 'link') title = h.title || C.text(el?.textContent, C.LIMITS.title) || el?.getAttribute('title') || C.titleOf({ url: src })
     else title = C.titleOf({ attr: h.title, alt: el?.getAttribute('alt') || '', title: el?.getAttribute('title') || '', aria: el?.getAttribute('aria-label') || '', caption: caption || '', url: src || shown, pageTitle })
     let notes = h.notes || ''
-    if (!notes && kind === 'page' && headFresh) notes = C.text(meta('meta[property="og:description"]') || meta('meta[name="description"]'), C.LIMITS.notes, true)
+    if (!notes && kind === 'page' && headFresh && !C.skipMetaNotes(pageUrl)) notes = C.text(meta('meta[property="og:description"]') || meta('meta[name="description"]'), C.LIMITS.notes, true)
     if (kind === 'page' && headFresh && !h.src) {
       const canon = document.querySelector('link[rel="canonical"]')?.getAttribute('href')
       const c = canon ? C.httpUrl(canon, document.baseURI) : ''

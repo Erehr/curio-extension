@@ -89,3 +89,42 @@ test('findTarget prefers a dragged text link (including its text node) over a ba
     globalThis.getComputedStyle = prevStyle
   }
 })
+
+test('skipMetaNotes skips automatic page description notes on YouTube hosts only', () => {
+  for (const url of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'https://m.youtube.com/shorts/abc12345678', 'https://music.youtube.com/watch?v=dQw4w9WgXcQ', 'https://youtu.be/dQw4w9WgXcQ', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ']) {
+    assert.equal(C.skipMetaNotes(url), true, url)
+  }
+  for (const url of ['https://example.com/watch?v=1', 'https://notyoutube.com/watch?v=1', 'https://vimeo.com/12345']) {
+    assert.equal(C.skipMetaNotes(url), false, url)
+  }
+})
+
+test('draftOf omits YouTube meta description from notes while keeping it for other sites and explicit annotations', () => {
+  const prevDoc = globalThis.document
+  const prevWin = globalThis.window
+  const prevLoc = globalThis.location
+  const run = (href, metaDesc, bodyAttrs = {}) => {
+    const body = { attributes: Object.entries(bodyAttrs).map(([name, value]) => ({ name, value })) }
+    globalThis.location = { href }
+    globalThis.window = { top: null }
+    globalThis.window.top = globalThis.window
+    globalThis.document = {
+      title: 'Test Page',
+      baseURI: href,
+      body,
+      documentElement: { attributes: [] },
+      querySelector: (sel) => (sel === 'meta[property="og:description"]' && metaDesc ? { getAttribute: () => metaDesc } : null),
+      querySelectorAll: () => [],
+    }
+    return C.draftOf({ el: null, kind: 'page' }, { eagle: true })
+  }
+  try {
+    assert.equal(run('https://www.youtube.com/watch?v=dQw4w9WgXcQ', '00:00 Intro\nPatreon: https://patreon.com/x').notes, '')
+    assert.equal(run('https://www.youtube.com/watch?v=dQw4w9WgXcQ', '00:00 Intro', { 'data-curio-annotation': 'Manual note' }).notes, 'Manual note')
+    assert.equal(run('https://example.com/article', 'A real article summary.').notes, 'A real article summary.')
+  } finally {
+    globalThis.document = prevDoc
+    globalThis.window = prevWin
+    globalThis.location = prevLoc
+  }
+})
