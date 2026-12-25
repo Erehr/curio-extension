@@ -3,7 +3,7 @@
 // node tools/ext.mjs                     Edge, headless
 // node tools/ext.mjs --chrome            Chrome instead
 // node tools/ext.mjs --show              a visible window
-// node tools/ext.mjs --only plain,svg    these cases only; `collect` runs the page's own gestures (Alt+click, the drop zone, shortcuts, screenshots), `kept` what the library holds already and what failed; also name and folders (with a case, as plain,name), other, rules, note, side and fields
+// node tools/ext.mjs --only plain,svg    these cases only; `collect` runs the page's own gestures (Alt+click, the drop zone, shortcuts, screenshots), `kept` what the library holds already and what failed; also name and folders (with a case, as plain,name), open, other, rules, note, side and fields
 // node tools/ext.mjs --shots <dir>       pictures of the panel and of a toast
 // EXT_SHOTS=<dir> node tools/ext.mjs --only side   pictures of the side panel's folders and of the drag card turned into the form, with no others
 // node tools/ext.mjs --one               the first library only, not the second library before it
@@ -1594,6 +1594,86 @@ async function collect(browser, id, curio, ctx) {
   await options.close()
 }
 
+/** The boxes of the outline of what Alt+click saves, as the page shows them; `sent` for the flash of a save. */
+async function marksIn(page, sent = false) {
+  const { root } = await page.send('DOM.getDocument', { depth: -1, pierce: true })
+  const found = []
+  const walk = (n) => {
+    const at = (n.attributes || []).indexOf('class')
+    if (at >= 0 && n.attributes[at + 1] === (sent ? 'mark sent' : 'mark')) found.push(n.nodeId)
+    for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c)
+  }
+  walk(root)
+  const out = []
+  for (const nodeId of found) {
+    const m = await page.send('DOM.getBoxModel', { nodeId }).catch(() => null)
+    if (m) out.push({ x: m.model.border[0], y: m.model.border[1], w: m.model.width, h: m.model.height })
+  }
+  return out
+}
+
+/** Holding Alt outlines what an Alt+click there saves, and the save makes it flash. */
+async function outlineChecks(browser, id, ctx) {
+  console.log('-- the outline while Alt is held')
+  const options = await browser.open(`chrome-extension://${id}/options/options.html`)
+  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify(destOf(ctx))} })`)
+  const pageUrl = `http://127.0.0.1:${WEB}/collect.html?outline=${ctx.runTag}`
+  const page = await browser.open(pageUrl)
+  const w = await watchTab(options, pageUrl)
+  await browser.send('Target.activateTarget', { targetId: page.targetId })
+  await sleep(500)
+  await page.eval(`document.getElementById('lnk').href = '/about.html?outline=${ctx.runTag}'`)
+  const box = (sel) => page.eval(`(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })()`)
+  const move = (p, modifiers = 0) => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(p.x), y: Math.round(p.y), modifiers })
+  const alt = (type) => page.send('Input.dispatchKeyEvent', { type, key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18, modifiers: type === 'keyUp' ? 0 : 1 })
+  const middle = (b) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 })
+  const around = (m, b, pad) => m.length === 1 && Math.abs(m[0].x - b.x + pad) < 2 && Math.abs(m[0].y - b.y + pad) < 2 && Math.abs(m[0].w - b.w - 2 * pad) < 3 && Math.abs(m[0].h - b.h - 2 * pad) < 3
+  const pic = await box('#pic'), lnk = await box('#lnk')
+  await move(middle(pic))
+  await sleep(200)
+  const before = await marksIn(page)
+  await alt('rawKeyDown')
+  await sleep(500)
+  const onPic = await marksIn(page)
+  await picture(page, 'outline-picture')
+  check('Outline: Alt held over a picture outlines it', !before.length && around(onPic, pic, 0), JSON.stringify([before, onPic, pic]))
+  await move(middle(lnk), 1)
+  await sleep(300)
+  const onLink = await marksIn(page)
+  await picture(page, 'outline-link')
+  check('Outline: it follows the pointer to a link', around(onLink, lnk, 4), JSON.stringify([onLink, lnk]))
+  await move({ x: 500, y: 600 }, 1)
+  await sleep(300)
+  check('Outline: none where there is nothing to save', !(await marksIn(page)).length)
+  await move(middle(lnk), 1)
+  await sleep(300)
+  for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: Math.round(middle(lnk).x), y: Math.round(middle(lnk).y), button: 'left', clickCount: 1, modifiers: 1 })
+  const flash = await marksIn(page, true)
+  await picture(page, 'outline-sent')
+  const rec = await w.next('alt')
+  check('Outline: a save makes it flash', flash.length === 1 && rec?.state === 'added', `${flash.length} ${rec?.state}`)
+  await alt('keyUp')
+  await sleep(700)
+  check('Outline: gone with Alt let go', !(await marksIn(page)).length && !(await marksIn(page, true)).length)
+  // with no key heard here, as when another frame has the keyboard, it goes by itself
+  await move(middle(pic), 1)
+  await sleep(300)
+  const moved = (await marksIn(page)).length
+  await sleep(1500)
+  check('Outline: without the key heard it goes by itself', moved === 1 && !(await marksIn(page)).length, moved)
+  const settings = await options.eval('chrome.storage.local.get("settings").then((s) => s.settings)')
+  await options.eval(`chrome.storage.local.set({ settings: ${JSON.stringify({ ...settings, altClick: false })} })`)
+  await sleep(500)
+  await alt('rawKeyDown')
+  await move(middle(pic), 1)
+  await sleep(500)
+  check('Outline: none with Alt+click to save off', !(await marksIn(page)).length)
+  await alt('keyUp')
+  await options.eval(`chrome.storage.local.set({ settings: ${JSON.stringify(settings)} })`)
+  await page.close()
+  await options.close()
+}
+
 /** Whether the extension's note in the page shows a text starting so. */
 async function noteSays(page, text) {
   const { root } = await page.send('DOM.getDocument', { depth: -1, pierce: true })
@@ -1994,6 +2074,7 @@ try {
   }
   if (!opt.only || opt.only.includes('rules')) await ruleChecks(browser, id, curio, ctxOf(firstLib, firstFixtures))
   if (!opt.only || opt.only.includes('note')) await noteChecks(browser, id, curio, ctxOf(firstLib, firstFixtures))
+  if (!opt.only || opt.only.includes('outline')) await outlineChecks(browser, id, ctxOf(firstLib, firstFixtures))
   if (!opt.only || opt.only.includes('kept')) await keptChecks(browser, id, curio, ctxOf(firstLib, firstFixtures))
   if (!opt.only || opt.only.includes('side')) await sideChecks(browser, id, curio, ctxOf(firstLib, firstFixtures))
   if (!opt.only || opt.only.includes('fields')) await fieldChecks(browser, id, curio, ctxOf(firstLib, firstFixtures))

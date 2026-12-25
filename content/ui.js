@@ -1,5 +1,5 @@
 // @ts-check
-// The extension's own UI in the page, in a closed shadow root: the toast. Text from pages goes in as text nodes only.
+// The extension's own UI in the page, in a closed shadow root: the toast, the save button and the outline of what Alt+click saves. Text from pages goes in as text nodes only.
 ;(function (G) {
   'use strict'
   const C = (G.CurioCompanion = G.CurioCompanion || {})
@@ -26,6 +26,9 @@ button:hover { background: var(--button-hover, #dae0e5); }
 .close { border: 0; background: none; padding: 0 2px; color: var(--text-muted, #475b70); font-size: 15px; line-height: 1; }
 .hover-btn { position: fixed; z-index: 2147483646; display: grid; place-items: center; border: 0; padding: 0; background: none; cursor: pointer; opacity: .92; }
 .hover-btn:hover { opacity: 1; background: none; }
+.mark { position: fixed; z-index: 2147483645; box-sizing: border-box; pointer-events: none; border: 3px solid #3b9160; border-radius: 4px; box-shadow: 0 0 0 1px rgba(255,255,255,.75), inset 0 0 0 1px rgba(255,255,255,.75); }
+.mark.sent { background: #3b9160; animation: sent .5s ease-out forwards; }
+@keyframes sent { from { opacity: .6; } to { opacity: 0; } }
 dialog.frame { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; overflow: hidden; }
 dialog.frame::backdrop { background: rgba(0, 0, 0, .38); }
 dialog.frame.drop::backdrop { background: rgba(0, 0, 0, .18); }
@@ -354,6 +357,47 @@ dialog.frame .catch { position: absolute; inset: 0; }
     hide() {
       if (hoverEl) hoverEl.remove()
       hoverEl = null
+    },
+  }
+
+  // ---- what Alt+click saves ----
+  /** Boxes over an element, kept inside the view: one per line for a link that wraps, a little outside its text. */
+  function boxesOver(el, kind, sent = false) {
+    const text = kind === 'link'
+    const pad = text ? 4 : 0
+    const seen = (r) => r.width > 1 && r.height > 1
+    const lines = text ? [...el.getClientRects()].filter(seen).slice(0, 20) : []
+    const out = []
+    for (const r of lines.length ? lines : [el.getBoundingClientRect()].filter(seen)) {
+      const x = Math.max(0, r.left - pad), y = Math.max(0, r.top - pad)
+      const w = Math.min(innerWidth, r.right + pad) - x, h = Math.min(innerHeight, r.bottom + pad) - y
+      if (w <= 0 || h <= 0) continue
+      const b = document.createElement('div')
+      b.className = sent ? 'mark sent' : 'mark'
+      b.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`
+      out.push(b)
+    }
+    return out
+  }
+  /** @type {HTMLElement[]} */
+  let marks = []
+  C.mark = {
+    show(el, kind) {
+      ensure()
+      this.hide()
+      marks = boxesOver(el, kind)
+      root.append(...marks)
+    },
+    hide() {
+      for (const m of marks) m.remove()
+      marks = []
+    },
+    /** The element fills with the color for a moment, as its save sets off. */
+    sent(el, kind) {
+      ensure()
+      const boxes = boxesOver(el, kind, true)
+      root.append(...boxes)
+      setTimeout(() => boxes.forEach((b) => b.remove()), 500)
     },
   }
 

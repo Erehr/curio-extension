@@ -656,11 +656,15 @@ async function start({ raw, tab, pageUrl, frameUrl = null, frameId = 0, ask = fa
 /** The element as the page showed it, cut from the visible tab before the panel covers it, for a preview whose address won't load in the panel; the sender keeps it in memory under `thumb:` and the capture's id. */
 async function previewOf(tab, id, box) {
   if (tab?.windowId == null) return
+  const hide = (on) => chrome.tabs.sendMessage(tab.id, { type: M.uiHide, on }, { frameId: 0 }).catch(() => {})
+  await Promise.race([hide(true), new Promise((r) => setTimeout(r, 350))])
   let data
   try {
     data = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 90 })
   } catch {
     return
+  } finally {
+    hide(false)
   }
   ensureSender().then(() => sendToSender({ type: M.shot, id: 'thumb:' + id, data, crop: box, small: true })).catch(() => {})
 }

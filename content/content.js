@@ -69,6 +69,7 @@
     }
     return el
   }
+  C.elementAt = elementAt
 
   /** The text of what a site rule's selectors find in this frame; a selector the page can't take finds nothing. */
   function pageTexts(selectors) {
@@ -117,6 +118,8 @@
     const p = C.pointer
     const recent = use === 'pointer' ? (p && Date.now() - p.at < 60000 ? p : null) : recentPointer()
     const found = recent ? C.findTarget(recent.target || elementAt(recent.x, recent.y), { x: recent.x, y: recent.y }, settings.minSize, settings.eagle) : { el: null, kind: 'page' }
+    // the shortcut's quick save, which shows nothing else of itself
+    if (use === 'pointer' && found.el) C.mark.sent(found.el, found.kind)
     return draftFrom(found, info)
   }
 

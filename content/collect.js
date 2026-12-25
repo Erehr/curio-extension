@@ -22,6 +22,11 @@
   const send = (msg) => chrome.runtime.sendMessage(msg).catch(() => null)
   const COLLECTABLE = new Set(['image', 'video', 'audio', 'svg', 'canvas', 'file', 'link'])
 
+  function altSave(found) {
+    C.mark.sent(found.el, found.kind)
+    save(found, 'alt')
+  }
+
   async function save(found, how, extra = {}) {
     const draft = await C.draftFrom(found)
     if (draft) send({ type: 'page.save', draft, how, ...extra })
@@ -30,10 +35,67 @@
   // where the pointer is, for the shortcut that saves what is under it; the worker asks each frame and takes the latest, and what is there is found when it saves
   on('mousemove', (e) => {
     C.pointer = { x: e.clientX, y: e.clientY, at: Date.now() }
+    if (e.isTrusted && onlyAlt(e) && !e.buttons) outlineSoon()
+    else unmark()
   }, { capture: true, passive: true })
   on('mouseout', (e) => {
-    if (!e.relatedTarget) C.pointer = null
+    if (e.relatedTarget) return
+    C.pointer = null
+    unmark()
   }, { capture: true, passive: true })
+
+  // ---- the outline of what Alt+click saves, while Alt is held ----
+
+  const onlyAlt = (e) => e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey
+  /** What an Alt+click there saves; null for nothing, which is then the page's own click. */
+  function collectable(target, point, s) {
+    if (!s?.on || !s.altClick) return null
+    const found = C.findTarget(target, point, s.minSize, s.eagle)
+    return found.el && COLLECTABLE.has(found.kind) ? found : null
+  }
+  /** Whether this frame saw Alt go down, and so will see it let go. */
+  let altSeen = false
+  let frame = 0
+  let wait = 0
+  let gone = 0
+  let marked = false
+  function unmark() {
+    if (!wait && !frame && !marked) return
+    clearTimeout(wait)
+    clearTimeout(gone)
+    cancelAnimationFrame(frame)
+    wait = frame = 0
+    marked = false
+    C.mark.hide()
+  }
+  function outlineSoon() {
+    if (!wait && !frame) frame = requestAnimationFrame(outline)
+  }
+  function outline() {
+    frame = 0
+    if (!live()) return unmark()
+    const p = C.pointer
+    const s = C.known()
+    if (!s) return void C.greet().then(() => altSeen && C.known() && outlineSoon())
+    const found = p && !C.frame?.mode?.() && !C.isOurs(document.elementFromPoint(p.x, p.y)) ? collectable(C.elementAt(p.x, p.y), p, s) : null
+    if (!found) return unmark()
+    C.mark.show(found.el, found.kind)
+    marked = true
+    // Alt went down in another frame or window, which alone hears of its end
+    clearTimeout(gone)
+    if (!altSeen) gone = setTimeout(unmark, 1200)
+  }
+  on('keyup', (e) => {
+    if (e.key !== 'Alt') return
+    altSeen = false
+    unmark()
+  }, { capture: true, passive: true })
+  on('blur', () => {
+    altSeen = false
+    unmark()
+  }, { passive: true })
+  on('scroll', () => altSeen && outlineSoon(), { capture: true, passive: true })
+  on('resize', unmark, { passive: true })
 
   // ---- Alt+click & keyboard shortcuts ----
 
@@ -62,6 +124,15 @@
   on('pointerdown', () => live() && C.greet(), { capture: true, passive: true })
   on('keydown', (e) => {
     if (!e.isTrusted || !live()) return
+    if (e.key !== 'Alt' || !onlyAlt(e)) unmark()
+    else if (!e.repeat) {
+      altSeen = true
+      // not for a shortcut's Alt, which has its next key by then
+      wait = setTimeout(() => {
+        wait = 0
+        outlineSoon()
+      }, 150)
+    }
     if (MODIFIERS.has(e.key)) {
       if (e.key === 'Alt' || e.key === 'Control' || e.key === 'Meta') C.greet()
       return
@@ -91,24 +162,19 @@
     })
   }, { capture: true })
   on('click', (e) => {
-    if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey || e.button !== 0 || !e.isTrusted || C.isOurs(e.target) || !live()) return
+    if (!onlyAlt(e) || e.button !== 0 || !e.isTrusted || C.isOurs(e.target) || !live()) return
     const target = e.composedPath()[0], point = { x: e.clientX, y: e.clientY }
-    const collectable = (s) => {
-      if (!s?.on || !s.altClick) return null
-      const found = C.findTarget(target, point, s.minSize, s.eagle)
-      return found.el && COLLECTABLE.has(found.kind) ? found : null
-    }
     const s = C.known()
     // the first click in a frame, which learns of Alt only with it, comes before the settings: held back as if on, then done as they say
-    const found = collectable(s || C.settings())
+    const found = collectable(target, point, s || C.settings())
     if (!found) return
     // the browser's own Alt+click downloads a link
     e.preventDefault()
     e.stopImmediatePropagation()
-    if (s) return void save(found, 'alt')
+    if (s) return void altSave(found)
     C.greet().then(() => {
-      const wanted = collectable(C.known())
-      if (wanted) save(wanted, 'alt')
+      const wanted = collectable(target, point, C.known())
+      if (wanted) altSave(wanted)
     })
   }, { capture: true })
 
@@ -146,6 +212,7 @@
   on('blur', restoreDraggable, { passive: true })
 
   on('dragstart', (e) => {
+    unmark()
     const own = madeDraggable && (e.target === madeDraggable || e.composedPath().includes(madeDraggable)) ? madeDraggable : null
     restoreDraggable()
     if (!e.isTrusted || !live()) return
