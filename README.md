@@ -134,6 +134,7 @@ Pages can annotate elements (or any ancestor, with `<meta name="curio:<name>" co
 | `data-curio-folders` | JSON array or single folder ID / `Parent/Child` path | Destination folders (requires *Use page destination*) |
 | `data-curio-type` | `file` or `link` | Forces saving as a web link |
 | `data-curio-referer` | Same-site URL | Custom `Referer` header for download |
+| `data-curio-thumbnail` | URL (resolved against page) | Thumbnail of a saved page or link instead of a screenshot |
 | `data-curio-collectable` | Boolean attribute | Marks a non-image element as collectable with `data-curio-src` |
 | `data-curio-pending` | Boolean attribute | Delays capture up to 3 s while async metadata resolves |
 | `data-curio` | JSON object of any keys above | Shorthand (individual attributes override it) |
@@ -211,8 +212,8 @@ The tag release workflow (`.github/workflows/release.yml`) always builds and att
 
 ## Related Repositories
 
-- [**Erehr/curio**](https://github.com/Erehr/curio) — Curio desktop app and [documentation](https://erehr.github.io/curio/).
-- [**Erehr/curio-plugins**](https://github.com/Erehr/curio-plugins) — Official optional plugins (Reader, 3D Models, AI Generation).
+- [**Erehr/curio**](https://github.com/Erehr/curio) — Curio, its Android app and server, and [documentation](https://erehr.github.io/curio/).
+- [**Erehr/curio-plugins**](https://github.com/Erehr/curio-plugins) — Official optional plugins (Book Metadata, AI Generation, Downloader).
 
 ---
 
