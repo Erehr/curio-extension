@@ -587,7 +587,38 @@ async function folderChecks(browser, id, options, curio, ctx, rec) {
   }
   await page.close()
 
-  // a panel of its own
+  // a double click on the third of the recent folders: the panel goes with the list as it was
+  const row = (folder) => ({ library: ctx.library, folders: [folder], tags: [] })
+  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify({ ...destOf(ctx), recents: [row(bookmarks), row(old), row(ctx.fixtures)] })} })`)
+  const page2 = await browser.open(pageUrl + '-twice')
+  await browser.send('Target.activateTarget', { targetId: page2.targetId })
+  await sleep(500)
+  await page2.eval(`window.told = []; addEventListener('message', (e) => (e.data?.probe || e.data?.curio === 'close') && told.push([Math.round(performance.now()), e.data.probe || 'closed']))`)
+  for (const type of ['rawKeyDown', 'keyUp']) await page2.send('Input.dispatchKeyEvent', { type, key: 'd', code: 'KeyD', windowsVirtualKeyCode: 68, modifiers: 1 })
+  const g = await until(async () => { const w = await framedPanel(browser, 'panel'); return w && (await w.eval(`document.querySelectorAll('#folders .p-row[data-id]').length > 3 && !document.getElementById('send').disabled`)) && w }, 20000)
+  if (g) {
+    await sleep(800)
+    const spot = await g.eval(`(() => {
+      const order = () => [...document.querySelectorAll('#folders .p-row[data-id]')].map((r) => r.dataset.id).join()
+      const tell = (probe) => parent.postMessage({ probe }, '*')
+      new MutationObserver(() => tell('rows ' + order())).observe(document.getElementById('folders'), { childList: true, subtree: true })
+      new MutationObserver(() => document.getElementById('status').classList.contains('ok') && tell('saved')).observe(document.getElementById('status'), { childList: true, attributes: true })
+      addEventListener('mousedown', (e) => e.detail === 2 && tell('double'), true)
+      const r = document.querySelector('#folders [data-id="${ctx.fixtures}"]').getBoundingClientRect()
+      return { x: r.x + 60, y: r.y + r.height / 2, order: order() }
+    })()`)
+    for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await g.send('Input.dispatchMouseEvent', { type, x: spot.x, y: spot.y, button: 'left', clickCount })
+    const told = (await until(async () => { const t = await page2.eval('told'); return t.some((x) => x[1] === 'closed') && t }, 20000, 100)) || []
+    const when = (name) => told.find((x) => x[1] === name)?.[0]
+    const orders = [...new Set(told.filter((x) => x[1].startsWith('rows ')).map((x) => x[1].slice(5)))]
+    check('folders: a double click closes the panel once it is saved', when('closed') - when('saved') < 150, `${when('saved') - when('double')} ms to save, ${when('closed') - when('saved')} ms more to close`)
+    check('folders: the recent folders keep their order until then', spot.order.split(',').indexOf(String(ctx.fixtures)) === 2 && orders.every((o) => o === spot.order), JSON.stringify([spot.order, orders]))
+    console.log(`  ${when('closed') - when('double')} ms from the double click to the panel gone`)
+  } else check('folders: the panel opens for the double click', false)
+  await page2.close()
+  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify(destOf(ctx))} })`)
+
+  // a panel of its own, on the last fixture, whose page asks for another library than it may name
   const panel = await browser.open(`chrome-extension://${id}/panel/panel.html?capture=${rec.id}`)
   await browser.send('Target.activateTarget', { targetId: panel.targetId })
   await until(() => panel.eval(`!!document.querySelector('#folders [data-id="${old}"]') && !document.getElementById('send').disabled`), 30000)
@@ -934,10 +965,10 @@ async function collectMore(browser, id, curio, ctx) {
     const there = await until(() => panel.eval(`!!document.querySelector('#folders [data-id="${ctx.fixtures}"]')`), 30000)
     check('Screenshot with no destination: the chosen library shows its folders', !!there)
     if (there) await panel.eval(`(() => { const row = () => document.querySelector('#folders [data-id="${ctx.fixtures}"]'); if (!row().classList.contains('on')) row().click(); document.getElementById('send').click() })()`)
-    const status = there ? await panelStatus(panel) : null
+    const gone = there && (await panelGone(browser, opened.targetId))
     const rec = await record(options, waiting.id)
     const item = await itemOf(rec)
-    check('Screenshot with no destination: Send saves it', status?.includes(' ok|') && rec?.state === 'added' && item?.ext === 'png' && item.folders.some((x) => x.id === ctx.fixtures), `${status} ${rec?.state} ${rec?.message || ''} ${item?.ext} ${JSON.stringify(item?.folders)}`)
+    check('Screenshot with no destination: Send saves it', gone && rec?.state === 'added' && item?.ext === 'png' && item.folders.some((x) => x.id === ctx.fixtures), `${gone} ${rec?.state} ${rec?.message || ''} ${item?.ext} ${JSON.stringify(item?.folders)}`)
     // the panel in the page has closed itself by now
     await panel.close()
   }
@@ -1562,6 +1593,9 @@ async function attach(browser, targetId) {
   }
 }
 
+/** Whether a panel over a page or in its own window went after Send, as it does only once the save is in Curio. */
+const panelGone = (browser, targetId) => until(async () => !(await browser.send('Target.getTargets')).targetInfos.some((t) => t.targetId === targetId), 60000)
+
 async function panelStatus(panel) {
   return until(async () => {
     const s = await panel.eval(`document.getElementById('status').className + '|' + document.getElementById('status').textContent`)
@@ -1584,9 +1618,9 @@ async function extras(browser, id, options, curio, ctx) {
     const panel = await attach(browser, opened.targetId)
     await until(() => panel.eval(`!document.getElementById('send').disabled`), 30000)
     await panel.eval(`document.getElementById('send').click()`)
-    const status = await panelStatus(panel)
+    const gone = await panelGone(browser, opened.targetId)
     const rec = await record(options, asked.id)
-    check('Save to Curio…: Send in the panel saves the canvas the page read', status?.includes(' ok|') && rec?.state === 'added', `${status} ${rec?.state} ${rec?.message || ''}`)
+    check('Save to Curio…: Send in the panel saves the canvas the page read, and the panel closes', gone && rec?.state === 'added', `${gone} ${rec?.state} ${rec?.message || ''}`)
     if (rec?.ids?.[0]) {
       const item = await curio.item.get({ library: rec.dest.library, id: rec.ids[0] })
       check('Save to Curio…: the canvas is a 90 px PNG', item.ext === 'png' && item.width === 90, `${item.ext} ${item.width}`)

@@ -54,7 +54,6 @@ let sendNext = false
 /** @type {any} */ let subscription = null
 /** @type {any} */ let asked = null
 let keepTags = false
-/** @type {any} */ let closing = 0
 /** The side panel shows the drop area over the folders between saves. */
 const drops = side
 const sideId = side ? crypto.randomUUID() : ''
@@ -1034,27 +1033,23 @@ function reset() {
   updateSend()
 }
 
-/** After a save: the panel's own window closes once the person has seen it went; the side panel empties for the next. */
+/** Whether the panel goes after a save, as it does in a page and in a window of its own. */
+const closes = () => framed || (!side && ownWindow)
+
+/** After a save: the panel closes at once; the side panel empties for the next. */
 function done() {
-  if (framed) {
-    clearTimeout(closing)
-    closing = setTimeout(leave, 700)
-    return
-  }
-  if (side || !ownWindow) {
-    selection.set(selection.folders)
-    reset()
-    drawFolders()
-    return showDrops()
-  }
-  clearTimeout(closing)
-  closing = setTimeout(() => window.close(), 700)
+  if (framed) return leave()
+  if (closes()) return window.close()
+  selection.set(selection.folders)
+  reset()
+  drawFolders()
+  showDrops()
 }
 
 /** Cancel and Escape: the window closes; the side panel lets go of what it shows. */
 function cancel() {
   if (framed) return leave()
-  if (!side && ownWindow) return window.close()
+  if (closes()) return window.close()
   sending = null
   reset()
   status('')
@@ -1139,9 +1134,10 @@ function onCaptureState(msg) {
     }
     updateSend()
   } else {
-    recent().then(() => drawFolders())
     if (mine) done()
     else updateSend()
+    // the folder just used moves up among the recent ones, which a panel on its way out would only flash
+    if (!mine || !closes()) recent().then(() => drawFolders())
   }
 }
 
@@ -1149,7 +1145,6 @@ function onCaptureState(msg) {
 async function showCapture(id) {
   const rec = await chrome.runtime.sendMessage({ type: M.captureGet, id })
   if (!rec) return
-  clearTimeout(closing)
   sending = null
   setCapture(rec)
   if (curio) await loadLibraries(rec.dest?.library || null)
@@ -1189,7 +1184,7 @@ function listen() {
         await store.setLibraries(libs)
         Libs.render($('library'), libs, library)
       })
-    } else if (e.library && e.library === current()?.id) later(() => libraryChanged({ keep: true, tags }, true))
+    } else if (e.library && e.library === current()?.id) later(() => !(sending && closes()) && libraryChanged({ keep: true, tags }, true))
   })
   idle()
 }
