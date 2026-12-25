@@ -217,10 +217,20 @@ dialog.frame .catch { position: absolute; inset: 0; }
           } else if (e.data.curio === 'close') C.frame.close()
         }
         const onKey = (e) => {
-          if (e.key !== 'Escape' || framed?.frame !== frame) return
-          e.preventDefault()
-          e.stopImmediatePropagation()
-          C.frame.close()
+          if (framed?.frame !== frame) return
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopImmediatePropagation()
+            C.frame.close()
+          } else if (framed.mode === 'panel' && framed.ready && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            // the page has the keyboard under the open form, which is to have it
+            e.preventDefault()
+            e.stopImmediatePropagation()
+            // it is the page's active element still, and focusing that again does nothing
+            frame.blur()
+            frame.focus()
+            try { frame.contentWindow?.focus() } catch {}
+          }
         }
         addEventListener('message', onMessage)
         addEventListener('keydown', onKey, true)

@@ -10,6 +10,7 @@ import { newCode, pair, ping } from '../lib/pairing.js'
 import { cleanTitle, extOfUrl, nameOf } from '../lib/naming.js'
 import { guardName } from './nameField.js'
 import * as Folders from './folders.js'
+import { Selection, cursorOf } from './selection.js'
 import * as Tags from './tags.js'
 import * as Libs from './libraries.js'
 import * as Choices from './choices.js'
@@ -39,11 +40,17 @@ let explicit = false
 /** @type {any[]} */ let recentFromCurio = []
 /** Recently used folders of this library, newest first. @type {number[]} */ let recentFolders = []
 /** @type {string[]} */ let recentTags = []
-/** @type {number[]} */ let chosen = []
+const selection = new Selection()
 /** @type {string[]} */ let tags = []
 /** @type {{ capture?: any, file?: File, url?: string } | null} */ let what = null
 /** @type {string | null} */ let sending = null
 let generation = 0
+/** The library and its folders are there; until then nothing may look at them anew, as that would take another library. */
+let ready = false
+/** Between a library chosen and its folders drawn, when the ones chosen are still the last library's. */
+let switching = false
+/** Asked to send meanwhile, which waits for them. */
+let sendNext = false
 /** @type {any} */ let subscription = null
 /** @type {any} */ let asked = null
 let keepTags = false
@@ -61,9 +68,16 @@ let placedAt = null
 // the folder picker: recently used folders over the tree
 const tab = 'all'
 /** @type {Set<number>} */ const collapsed = new Set()
-let folderActive = -1
-let folderKeyNav = false
 /** @type {any[]} */ let folderList = []
+/** Whether the folders are Curio's own answer; a name that only the last known ones lack isn't offered as a new one. */
+let foldersFresh = false
+/** The row clicked last and when, for a second click on it. */
+let lastPick = { key: '', at: 0 }
+const TWICE_MS = 400
+/** A closed library isn't opened for passing by it. */
+const NEXT_MS = 300
+const HOLD_MS = 500
+const STILL_PX = 10
 
 // the tag picker
 /** @type {number | 'none' | null} */ let tagGroup = null
@@ -206,11 +220,13 @@ async function connectFromSetup() {
 
 async function open(c) {
   quiet()
+  ready = false
   curio = connection.client(c)
   $('setup').hidden = true
   if (drops && !what) $('dropCard').hidden = false
   else $('form').hidden = false
   document.documentElement.dataset.view = $('dropCard').hidden ? 'form' : 'drops'
+  focusFilter()
   connection.capabilities(curio).then((x) => {
     caps = x
     drawFolders()
@@ -224,6 +240,7 @@ async function open(c) {
   await loadLibraries(what?.capture?.dest?.library || asked?.library || null)
   if (!$('dropCard').hidden) showDrops()
   listen()
+  ready = true
 }
 
 // ---- libraries, folders, tags ----
@@ -248,14 +265,16 @@ async function loadLibraries(wanted) {
 const current = () => libs.find((l) => dst.libraryKey(l) === library) || null
 
 /**
- * @param {{ folders?: number[], tags?: string[], paths?: string[] } | null} initial
+ * @param {{ folders?: number[], keep?: boolean, soon?: boolean, tags?: string[], paths?: string[] } | null} initial `keep` leaves the chosen folders as they are, `soon` waits with Curio's answer while the person may go on to the next library
  * @param {boolean} quiet a refresh after an event, which leaves the status line to what the person did
  */
 async function libraryChanged(initial = null, quiet = false) {
   const say = (text, tone = '') => !quiet && status(text, tone)
   const gen = ++generation
-  folderActive = -1
-  folderKeyNav = false
+  if (!initial?.keep) {
+    foldersFresh = false
+    switching = true
+  }
   library = $('library').value || library
   const lib = current()
   $('libSwatch').style.background = lib?.color || ''
@@ -263,7 +282,7 @@ async function libraryChanged(initial = null, quiet = false) {
   if (gen !== generation) return
   const mem = library ? d.perLibrary[library] : null
   const host = dst.hostOf(what?.capture?.draft?.pageUrl || what?.url || '')
-  chosen = [...(initial?.folders ?? dst.rememberedFolders(d, library, { mode: s.rememberFolder || 'never', host }))]
+  if (!initial?.keep) selection.set(initial?.folders ?? dst.rememberedFolders(d, library, { mode: s.rememberFolder || 'never', host }))
   const captureTags = what?.capture?.draft?.tags || []
   const ruleTags = what?.capture?.ruleTags || []
   if (quiet && initial?.tags != null) tags = [...initial.tags]
@@ -279,26 +298,35 @@ async function libraryChanged(initial = null, quiet = false) {
   if (gen !== generation) return
   await recent()
   if (gen !== generation) return
+  switching = false
   draw()
-  if (!lib) {
-    updateSend()
-    return
+  updateSend()
+  if (sendNext) {
+    sendNext = false
+    // text that finds nothing here names no folder to send to
+    if (!$('folderFilter').value.trim() || selection.cursor || selection.moved) send()
+  }
+  if (!lib) return
+  if (initial?.soon) {
+    await new Promise((r) => setTimeout(r, NEXT_MS))
+    if (gen !== generation) return
   }
   say(lib.state === 'closed' ? S.opening(lib.name) : '')
   try {
     const [folders, tagList, tagGroups, fromCurio, fields] = await connection.whileBusy(() => Promise.all([curio.folder.list({ library }), curio.tag.list({ library }), curio.tagGroup.list({ library }), curio.folder.recent({ library }).catch(() => []), curio.field.list({ library }).catch(() => [])]), { onBusy: () => gen === generation && say(S.opening(lib.name)) })
     if (gen !== generation) return
     lists = { folders, tags: tagList, tagGroups, fields }
+    foldersFresh = true
     recentFromCurio = fromCurio
     await store.setLists(library, lists)
     if (gen !== generation) return
     if (initial?.paths?.length) {
       const { ids, missing } = dst.resolvePaths(initial.paths, folders)
-      chosen = [...new Set([...ids, ...chosen])]
+      selection.chosen = [...new Set([...ids, ...selection.chosen])]
       if (missing.length) say(S.folderMissing(missing[0]), 'error')
       else say('')
     } else say('')
-    chosen = chosen.filter((id) => folders.some((f) => f.id === id))
+    selection.chosen = selection.chosen.filter((id) => folders.some((f) => f.id === id))
     if (folders.some((f) => f.icon)) await loadAll()
     if (gen !== generation) return
     await recent()
@@ -342,46 +370,98 @@ function drawChoices() {
 const choices = () => Choices.split(lists.fields).own
 const canCreate = () => !!caps?.ops.has('folder.create')
 
-function drawFolders(reveal = false, resetActive = false) {
-  folderList = Folders.view({ folders: lists.folders, chosen, recent: recentFolders, filter: $('folderFilter').value, tab, collapsed, canCreate: canCreate(), all: true })
-  const rows = folderList.filter((r) => !r.sep)
-  if (resetActive) {
-    const has = !!$('folderFilter').value.trim()
-    folderKeyNav = has
-    // focus the first matching folder below Create; fall back to Create when nothing matches
-    folderActive = has ? (rows[0]?.create && rows.length > 1 ? 1 : 0) : -1
-  } else if (folderActive >= rows.length) folderActive = rows.length - 1
+const folderRows = () => folderList.filter((r) => !r.sep)
+
+function drawFolders(reveal = false) {
+  const filter = $('folderFilter').value
+  folderList = Folders.view({ folders: lists.folders, chosen: selection.chosen, recent: recentFolders, filter, tab, collapsed, canCreate: canCreate() && foldersFresh, all: true })
+  const rows = folderRows()
+  selection.settle(rows, filter)
   Folders.render($('folders'), {
     list: folderList,
-    chosen,
-    active: folderActive,
+    chosen: selection.folders,
+    active: selection.index(rows),
     reveal,
     collapsed,
-    empty: $('folderFilter').value.trim() ? S.noMatch : S.noFolders,
-    onPoint: (i) => {
-      folderKeyNav = false
-      if (folderActive === i) return
-      folderActive = i
-      for (const r of $('folders').querySelectorAll('.p-row')) r.classList.toggle('act', r.dataset.i === String(i))
-    },
-    onToggle: toggleFolder,
-    onAll: noFolder,
+    empty: filter.trim() ? S.noMatch : S.noFolders,
+    onPick: pickFolder,
     onCreate: newFolder,
-    onCollapse: (id) => {
-      if (collapsed.has(id)) collapsed.delete(id)
-      else collapsed.add(id)
-      drawFolders()
-    },
+    onCollapse: fold,
   })
-  const auto = [...new Set(chosen.flatMap((id) => lists.folders.find((f) => f.id === id)?.autoTags || []))]
+  const auto = [...new Set(selection.folders.flatMap((id) => lists.folders.find((f) => f.id === id)?.autoTags || []))]
   $('autoTags').hidden = !auto.length
   $('autoTags').textContent = auto.length ? `+ ${auto.join(', ')}` : ''
   markPreset()
 }
 
-function toggleFolder(id) {
-  chosen = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]
+function fold(id) {
+  if (collapsed.has(id)) collapsed.delete(id)
+  else collapsed.add(id)
   drawFolders()
+}
+
+/** Right opens a folder, then goes into it; Left closes it, then goes to the one it is in. */
+function foldKey(right) {
+  const rows = folderRows()
+  const row = rows[selection.at(rows)]
+  if (!row?.f) return
+  const closed = collapsed.has(row.f.id)
+  if (row.kids && right === closed) return fold(row.f.id)
+  if (right && row.kids) selection.step(rows, 1)
+  else if (!right && row.f.parentId != null && !row.recent) selection.go(rows.find((r) => r.f?.id === row.f.parentId && !r.recent))
+  drawFolders(true)
+}
+
+/** A click chooses the folder, a second one sends there; with Ctrl, or since a finger was held, it adds the folder or takes it away. */
+function pickFolder(row, e) {
+  if (holdDone) return
+  toFilter()
+  if (row.f && (selection.held || e.ctrlKey || e.metaKey)) {
+    lastPick = { key: '', at: 0 }
+    selection.toggle(row.f.id)
+    return drawFolders()
+  }
+  const key = cursorOf(row).key
+  const twice = lastPick.key === key && (e.detail > 1 || e.timeStamp - lastPick.at < TWICE_MS)
+  lastPick = twice ? { key: '', at: 0 } : { key, at: e.timeStamp }
+  selection.only(row)
+  drawFolders()
+  if (twice) send()
+}
+
+/** A finger held on a folder begins choosing several; the click that may follow it is not one more. */
+let holdDone = false
+function wireHold() {
+  let timer = 0
+  let from = { x: 0, y: 0 }
+  const stop = () => clearTimeout(timer)
+  $('folders').addEventListener('pointerdown', (e) => {
+    stop()
+    holdDone = false
+    const row = e.target.closest('.p-row[data-id]')
+    if (e.pointerType === 'mouse' || !row || e.target.closest('.caret')) return
+    from = { x: e.clientX, y: e.clientY }
+    timer = setTimeout(() => {
+      holdDone = true
+      selection.hold(Number(row.dataset.id))
+      drawFolders()
+    }, HOLD_MS)
+  })
+  $('folders').addEventListener('pointermove', (e) => Math.hypot(e.clientX - from.x, e.clientY - from.y) > STILL_PX && stop())
+  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, stop)
+  // Android's own menu for a held finger
+  $('folders').addEventListener('contextmenu', (e) => e.pointerType !== 'mouse' && e.preventDefault())
+}
+
+/** Typing filters the folders at once; not where a keyboard would come up over them, nor away from a field in use. */
+function focusFilter() {
+  const at = document.activeElement
+  if (!at || at === document.body) toFilter()
+}
+function toFilter() {
+  if ($('form').hidden || matchMedia('(hover: none)').matches) return
+  if (framed) window.focus()
+  $('folderFilter').focus({ preventScroll: true })
 }
 
 // ---- presets: a library with folders and tags, saved under a name and chosen again in the footer ----
@@ -393,7 +473,7 @@ async function presetNow() {
   const saved = (await store.dest()).saved || []
   // the capture's own tags may come on top of a preset's
   const have = tags.map((t) => t.toLowerCase())
-  return saved.find((x) => x.library === library && sameSet(x.folders, chosen) && x.tags.every((t) => have.includes(t.toLowerCase()))) || null
+  return saved.find((x) => x.library === library && sameSet(x.folders, selection.folders) && x.tags.every((t) => have.includes(t.toLowerCase()))) || null
 }
 
 async function drawPresets() {
@@ -439,7 +519,7 @@ async function savePreset() {
   namePreset(false)
   if (!name || !library) return
   const saved = ((await store.dest()).saved || []).filter((x) => x.name.toLowerCase() !== name.toLowerCase())
-  await store.setDest({ saved: [...saved, { id: crypto.randomUUID().slice(0, 8), name, library, folders: [...chosen], tags: [...tags] }].slice(-30) })
+  await store.setDest({ saved: [...saved, { id: crypto.randomUUID().slice(0, 8), name, library, folders: [...selection.folders], tags: [...tags] }].slice(-30) })
   await drawPresets()
 }
 
@@ -448,12 +528,6 @@ async function deletePreset() {
   if (!now) return
   await store.setDest({ saved: ((await store.dest()).saved || []).filter((x) => x.id !== now.id) })
   await drawPresets()
-}
-
-/** All: the library itself, in no folder. */
-function noFolder() {
-  chosen = []
-  drawFolders()
 }
 
 function markActive(box, i) {
@@ -466,41 +540,84 @@ function markActive(box, i) {
   hit?.scrollIntoView({ block: 'nearest' })
 }
 
-function folderKey(e) {
-  const rows = folderList.filter((r) => !r.sep)
+/** Another library of the list, around its ends; one that is away is passed over. */
+function nextLibrary(by) {
+  const select = $('library')
+  const open = [...select.options].filter((o) => !o.disabled)
+  if (!library || open.length < 2) return
+  const at = open.findIndex((o) => o.value === select.value)
+  select.value = open[(at + by + open.length) % open.length].value
+  libraryChanged({ soon: true })
+}
+
+const typesIn = (el) => !!el?.closest?.('input:not([type="checkbox"]), textarea, select')
+
+/** Page Up and Down for the library, T for tags and 0 to 5 for the rating, as in Curio. Where text is typed the letter and digits need Alt. Answers whether the key was one. */
+function quickKey(e) {
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.getModifierState?.('AltGraph')) return false
+  const at = document.activeElement
+  if ((e.key === 'PageUp' || e.key === 'PageDown') && !e.altKey) {
+    if (typesIn(at) && at !== $('folderFilter')) return false
+    nextLibrary(e.key === 'PageDown' ? 1 : -1)
+    return true
+  }
+  if (typesIn(at) && !e.altKey) return false
+  // Alt makes other characters on a Mac, so there the key's place counts
+  const digit = e.altKey ? /^Digit([0-5])$/.exec(e.code) : /^([0-5])$/.exec(e.key)
+  const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code === 'KeyT' ? 't' : ''
+  if (digit) {
+    rating = Number(digit[1])
+    drawChoices()
+  } else if (letter === 't') $('tagInput').focus()
+  else return false
+  return true
+}
+
+/** The arrows over the folders, as in Curio's own; Left and Right stay with the text while there is some. Answers whether the key was one. */
+function arrowKey(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    e.preventDefault()
-    if (!rows.length) return
-    folderKeyNav = true
-    folderActive = folderActive < 0 ? 0 : (folderActive + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
-    markActive($('folders'), folderActive)
-  } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
-    if (!e.target.value.trim() && !(folderKeyNav && folderActive >= 0)) return
-    e.preventDefault()
-    const r = rows[folderActive < 0 ? 0 : folderActive]
-    if (!r) return
-    if (r.create) newFolder(r.create)
-    else if (r.all) noFolder()
-    else toggleFolder(r.f.id)
+    selection.step(folderRows(), e.key === 'ArrowDown' ? 1 : -1)
+    drawFolders(true)
+  } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !$('folderFilter').value) foldKey(e.key === 'ArrowRight')
+  else return false
+  e.preventDefault()
+  return true
+}
+
+/** The arrows choose, Escape clears the filter. Enter sends, as it does everywhere in the form, but for a new name, which becomes a folder first. */
+function folderKey(e) {
+  if (e.isComposing || arrowKey(e)) return
+  const typed = e.target.value.trim()
+  if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && typed) {
+    const { cursor, moved } = selection
+    if (cursor?.create) {
+      e.preventDefault()
+      e.stopPropagation()
+      newFolder(cursor.create)
+    } else if (!cursor && !moved) {
+      // nothing matches, so there is nowhere it was meant to go
+      e.preventDefault()
+      e.stopPropagation()
+    }
   } else if (e.key === 'Escape' && e.target.value) {
     e.preventDefault()
     e.stopPropagation()
     e.target.value = ''
-    folderActive = -1
-    folderKeyNav = false
+    selection.typed()
     drawFolders()
   }
 }
 
 /** A new folder at the top of the library, chosen as soon as it exists. */
 async function newFolder(name) {
-  if (!name || !library) return
+  if (!name || !library || !foldersFresh) return
   try {
     const r = await curio.folder.create({ library, name })
     $('folderFilter').value = ''
     lists.folders = await curio.folder.list({ library })
     await store.setLists(library, lists)
-    chosen = [...chosen, r.id]
+    selection.add(r.id)
     drawFolders()
   } catch (e) {
     status(e.message, 'error')
@@ -635,6 +752,7 @@ function tagKey(e) {
     e.preventDefault()
     e.stopPropagation()
     closeTagPicker()
+    toFilter()
   }
 }
 
@@ -686,8 +804,6 @@ function clearPreview() {
 function setCapture(rec) {
   showForm()
   clearPreview()
-  folderActive = -1
-  folderKeyNav = false
   what = { capture: rec }
   askExisting(!!rec.existing)
   const d = rec.draft
@@ -787,8 +903,6 @@ function setCapture(rec) {
 function setFile(file, url = '') {
   showForm()
   clearPreview()
-  folderActive = -1
-  folderKeyNav = false
   what = { file, url: /^https?:/i.test(url) ? url : '' }
   const preview = $('preview')
   preview.replaceChildren(glyph(file.type.startsWith('video/') ? 'video' : file.type.startsWith('audio/') ? 'audio' : 'file'))
@@ -901,8 +1015,8 @@ async function fileExisting() {
 function reset() {
   askExisting(false)
   what = null
-  folderActive = -1
-  folderKeyNav = false
+  $('folderFilter').value = ''
+  selection.typed()
   clearPreview()
   $('what').hidden = true
   $('drop').classList.remove('has')
@@ -928,7 +1042,9 @@ function done() {
     return
   }
   if (side || !ownWindow) {
+    selection.set(selection.folders)
     reset()
+    drawFolders()
     return showDrops()
   }
   clearTimeout(closing)
@@ -956,10 +1072,15 @@ function dataUrl(file) {
 
 async function send() {
   const lib = current()
-  if (!what || !lib || $('send').disabled) return
+  if (!what || !lib) return
+  if (switching) {
+    sendNext = true
+    return
+  }
+  if ($('send').disabled) return
   addTagFromInput()
   closeTagPicker()
-  const dest = { library: /** @type {string} */ (library), folders: [...chosen], tags: [...tags] }
+  const dest = { library: /** @type {string} */ (library), folders: [...selection.folders], tags: [...tags] }
   const name = $('name').value.trim()
   const notes = $('notes').value.trim()
   $('send').disabled = true
@@ -1068,7 +1189,7 @@ function listen() {
         await store.setLibraries(libs)
         Libs.render($('library'), libs, library)
       })
-    } else if (e.library && e.library === current()?.id) later(() => libraryChanged({ folders: chosen, tags }, true))
+    } else if (e.library && e.library === current()?.id) later(() => libraryChanged({ keep: true, tags }, true))
   })
   idle()
 }
@@ -1087,14 +1208,14 @@ function quiet() {
 }
 /** Back in use: listening again, with the lists as they are now. */
 async function wake() {
-  if (!curio || ($('form').hidden && $('dropCard').hidden)) return
+  if (!curio || !ready || ($('form').hidden && $('dropCard').hidden)) return
   if (subscription) return idle()
   listen()
   try {
     libs = await curio.library.list()
     await store.setLibraries(libs)
     Libs.render($('library'), libs, library)
-    await libraryChanged({ folders: chosen, tags }, true)
+    await libraryChanged({ keep: true, tags }, true)
     if (!$('dropCard').hidden) drawDrops(true)
   } catch {}
 }
@@ -1146,7 +1267,7 @@ async function drawDrops(fresh) {
   if (folders.some((f) => f.icon)) await loadAll()
   const recent = [...new Set(d.recents.filter((r) => r.library === lib).flatMap((r) => r.folders))].filter((id) => folders.some((f) => f.id === id))
   const list = Folders.view({ folders, chosen: [], recent, filter: '', tab: 'all', collapsed: new Set(), canCreate: false, all: true })
-  Folders.render($('dropFolders'), { list, chosen: [], allOn: false, active: -1, reveal: false, collapsed: new Set(), empty: S.noFolders, onToggle: () => {}, onCreate: () => {}, onCollapse: () => {}, onPoint: () => {} })
+  Folders.render($('dropFolders'), { list, chosen: [], allOn: false, active: -1, reveal: false, collapsed: new Set(), empty: S.noFolders, onPick: () => {}, onCreate: () => {}, onCollapse: () => {} })
   const client = curio || dropClient
   if (!fresh || !client || !lib) return
   try {
@@ -1198,7 +1319,7 @@ async function dropBetween(e) {
     library = lib
     Libs.render($('library'), libs, library)
     await libraryChanged({ folders: folder == null ? [] : [folder], tags }, true)
-  } else chosen = folder == null ? [] : [folder]
+  } else selection.set(folder == null ? [] : [folder])
   drawFolders()
   updateSend()
   await send()
@@ -1260,6 +1381,9 @@ function wire() {
       }
       return
     }
+    if (!e.defaultPrevented && !$('form').hidden && quickKey(e)) return e.preventDefault()
+    // with no field in use the arrows are the folders'
+    if (!e.defaultPrevented && !$('form').hidden && document.activeElement === document.body && arrowKey(e)) return toFilter()
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.defaultPrevented && !$('form').hidden) {
       const t = /** @type {HTMLElement | null} */ (e.target)
       if (t?.closest('select, a, summary, #cancel, #options, #presetSave, #presetDelete, #pick, #useAsked, #launchInline, .chip-x, .caret, button.chip')) return
@@ -1274,11 +1398,7 @@ function wire() {
   document.addEventListener('pointerdown', (e) => {
     if (!$('tagPicker').hidden && !e.target.closest('#tagPicker, #tags')) closeTagPicker()
   })
-  $('folders').addEventListener('pointerleave', () => {
-    if (folderKeyNav || folderActive < 0) return
-    folderActive = -1
-    for (const r of $('folders').querySelectorAll('.p-row.act')) r.classList.remove('act')
-  })
+  wireHold()
   $('tagRows').addEventListener('pointerleave', () => {
     if (tagActive < 0) return
     tagActive = -1
@@ -1290,7 +1410,11 @@ function wire() {
   $('pick').addEventListener('click', () => $('file').click())
   $('file').addEventListener('change', () => $('file').files[0] && setFile($('file').files[0]))
   $('library').addEventListener('change', () => libraryChanged())
-  $('folderFilter').addEventListener('input', () => drawFolders(false, true))
+  $('folderFilter').addEventListener('input', () => {
+    selection.typed()
+    drawFolders()
+    $('folders').scrollTop = 0
+  })
   $('folderFilter').addEventListener('keydown', folderKey)
   $('tags').addEventListener('click', (e) => e.target === $('tags') && $('tagInput').focus())
   $('tagInput').addEventListener('focus', openTagPicker)
@@ -1327,6 +1451,8 @@ function wire() {
     return false
   })
   for (const type of ['pointerdown', 'keydown', 'focus']) addEventListener(type, wake, { capture: true, passive: true })
+  // the page under the form may have had the keyboard meanwhile
+  if (framed) addEventListener('focus', (e) => e.target === window && focusFilter())
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       reportSideState(false)
@@ -1334,8 +1460,7 @@ function wire() {
       // Vivaldi hides the side panel without unloading it; reset so reopening starts blank
       if (side && !sending) {
         reset()
-        chosen = []
-        $('folderFilter').value = ''
+        selection.set([])
         drawFolders()
         status('')
         showDrops()
@@ -1464,8 +1589,7 @@ async function dragCard(grant) {
       $('form').hidden = false
       place(grant.at)
       parent.postMessage({ curio: 'shown' }, '*')
-      window.focus()
-      $('folderFilter').focus({ preventScroll: true })
+      focusFilter()
       await formStart(g.capture)
     }
   })
@@ -1527,7 +1651,6 @@ async function start() {
     place(grant.at)
     parent.postMessage({ curio: 'shown' }, '*')
     window.focus()
-    $('folderFilter').focus({ preventScroll: true })
   } else await fitWindow()
   await formStart(framed ? grant.capture : params.get('capture'))
 }

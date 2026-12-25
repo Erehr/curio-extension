@@ -1,5 +1,5 @@
 // @ts-check
-// The folder picker: recently used folders over the tree, a filter over names, each folder with its own icon and colour, several chosen with the first deciding where the file lives.
+// The folder picker: recently used folders over the tree, a filter over names, each folder with its own icon and colour. `selection.js` has which are chosen.
 import { folderPath } from '../lib/destinations.js'
 import { icon, has } from './icons.js'
 
@@ -60,9 +60,9 @@ export function view(p) {
 }
 
 /**
- * Draws the picker's list; `active` is the row the keyboard or pointer is on.
+ * Draws the picker's list; `active` is the row the filter or the keyboard is on, and `onPick` gets the row a click is on.
  * @param {HTMLElement} box
- * @param {{ list: any[], chosen: number[], active: number, reveal: boolean, empty: string, onToggle: (id: number) => void, onCreate: (name: string) => void, onCollapse: (id: number) => void, onPoint: (i: number) => void, collapsed: Set<number>, onAll?: () => void, allOn?: boolean }} p
+ * @param {{ list: any[], chosen: number[], active: number, reveal: boolean, empty: string, onPick: (row: any, e: MouseEvent) => void, onCreate: (name: string) => void, onCollapse: (id: number) => void, collapsed: Set<number>, allOn?: boolean }} p
  */
 export function render(box, p) {
   if (!p.list.length) {
@@ -78,7 +78,6 @@ export function render(box, p) {
     const row = document.createElement('div')
     row.className = 'p-row' + (i === p.active ? ' act' : '')
     row.dataset.i = String(i)
-    row.addEventListener('pointerenter', () => p.onPoint(i))
     if (r.create) {
       row.classList.add('create')
       const b = document.createElement('b')
@@ -103,11 +102,7 @@ export function render(box, p) {
       const ic = icon('bookmark-filled', 15)
       ic.classList.add('ficon')
       row.append(ic, name)
-      if (on) row.append(tick())
-      row.addEventListener('click', (e) => {
-        e.preventDefault()
-        p.onAll?.()
-      })
+      row.addEventListener('click', (e) => p.onPick(r, e))
       return row
     }
     const f = r.f
@@ -137,7 +132,6 @@ export function render(box, p) {
       parent.textContent = r.full.slice(0, r.full.lastIndexOf(' / '))
       row.append(parent)
     }
-    if (on) row.append(tick())
     if (r.kids) {
       const caret = document.createElement('button')
       caret.type = 'button'
@@ -151,19 +145,10 @@ export function render(box, p) {
       })
       row.append(caret)
     }
-    row.addEventListener('click', (e) => {
-      e.preventDefault()
-      p.onToggle(f.id)
-    })
+    row.addEventListener('click', (e) => p.onPick(r, e))
     return row
   }))
   if (p.reveal) box.querySelector('.p-row.act')?.scrollIntoView({ block: 'nearest' })
-}
-
-function tick() {
-  const t = icon('check', 14)
-  t.classList.add('tick')
-  return t
 }
 
 export { folderPath }

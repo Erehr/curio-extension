@@ -142,10 +142,13 @@ footer > button:not(.icon) { height: 28px; min-width: 72px; padding: 0 12px; fon
 .p-list hr { border: 0; border-top: 1px solid var(--border); margin: 3px 2px; }
 .p-row { position: relative; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 7px; border-radius: calc(5px * var(--r)); cursor: default; user-select: none; font-size: 12.5px; }
 .p-row.act { background: var(--hover); }
+#folders .p-row { touch-action: manipulation; -webkit-touch-callout: none; }
+@media (hover: hover) { #folders .p-row:hover { background: var(--hover); } }
 .p-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .p-row .parent { flex: none; color: var(--text-faint); font-size: 11.5px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .p-row .ficon { color: var(--text-muted); }
-.p-row.on { background: var(--selection); }
+#folders .p-row.on, .p-row.on { background: var(--selection); }
+@media (hover: hover) { #folders .p-row.on:hover { background: color-mix(in srgb, var(--selection) 70%, var(--hover)); } }
 .p-row.on.act { background: color-mix(in srgb, var(--selection) 70%, var(--hover)); }
 .p-row .guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border); }
 .p-row .caret { width: 20px; height: 20px; margin-right: -3px; }

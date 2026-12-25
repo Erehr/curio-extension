@@ -3,7 +3,7 @@
 // node tools/ext.mjs                     Edge, headless
 // node tools/ext.mjs --chrome            Chrome instead
 // node tools/ext.mjs --show              a visible window
-// node tools/ext.mjs --only plain,svg    these cases only; `collect` runs the page's own gestures (Alt+click, the drop zone, shortcuts, screenshots), `kept` what the library holds already and what failed; also name (with a case, as plain,name), rules, note, side and fields
+// node tools/ext.mjs --only plain,svg    these cases only; `collect` runs the page's own gestures (Alt+click, the drop zone, shortcuts, screenshots), `kept` what the library holds already and what failed; also name and folders (with a case, as plain,name), other, rules, note, side and fields
 // node tools/ext.mjs --shots <dir>       pictures of the panel and of a toast
 // EXT_SHOTS=<dir> node tools/ext.mjs --only side   pictures of the side panel's folders and of the drag card turned into the form, with no others
 // node tools/ext.mjs --one               the first library only, not the second library before it
@@ -524,6 +524,123 @@ async function nameChecks(browser, id, options, rec) {
   await panel.close()
 }
 
+/** Choosing a folder by keyboard, mouse and finger: in the panel over a page as its shortcut opens it, then in a panel of its own. */
+async function folderChecks(browser, id, options, curio, ctx, rec) {
+  console.log('-- folders: keyboard, mouse, finger')
+  const bookmarks = await ensurePath(curio, ctx.library, ['Ext', 'Bookmarks'])
+  const old = await ensurePath(curio, ctx.library, ['Ext', 'Bookmarks', 'Old'])
+  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify(destOf(ctx))} })`)
+  const CODES = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13, Escape: 27, PageUp: 33, PageDown: 34 }
+  const keys = async (to, ...list) => {
+    for (const key of list) {
+      const text = key === 'Enter' ? '\r' : key.length === 1 ? key : undefined
+      await to.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code: key, windowsVirtualKeyCode: CODES[key], text })
+      await to.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: CODES[key] })
+    }
+    await sleep(120)
+  }
+  const chosen = (p) => p.eval(`[...new Set([...document.querySelectorAll('#folders .p-row.on')].map((r) => r.dataset.all ? 'All' : r.querySelector('.name').textContent))].join()`)
+
+  // over a page
+  const pageUrl = `http://127.0.0.1:${WEB}/collect.html?folders=${ctx.runTag}`
+  const page = await browser.open(pageUrl)
+  await browser.send('Target.activateTarget', { targetId: page.targetId })
+  await sleep(500)
+  await page.eval(`window.heard = []; addEventListener('keydown', (e) => heard.push(e.key))`)
+  for (const type of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'd', code: 'KeyD', windowsVirtualKeyCode: 68, modifiers: 1 })
+  const f = await until(async () => { const w = await framedPanel(browser, 'panel'); return w && (await w.eval(`document.querySelectorAll('#folders .p-row[data-id]').length > 3 && !document.getElementById('send').disabled`)) && w }, 20000)
+  check('folders: the shortcut opens the panel with the filter ready to type', !!f && (await f.eval(`document.activeElement.id === 'folderFilter' && document.hasFocus()`)), f && (await f.eval(`document.activeElement.id + ' ' + document.hasFocus()`)))
+  if (f) {
+    // a page that takes the keyboard back loses it at the first key
+    await page.eval('heard.length = 0; window.focus()')
+    await keys(page, 'ArrowDown')
+    check('folders: the panel gets the keyboard back from the page', (await page.eval('heard.join()')) === '' && (await f.eval('document.hasFocus()')), `${await page.eval('heard.join()')} ${await f.eval('document.hasFocus()')}`)
+    await keys(page, ...'bookm')
+    check('folders: the first match is chosen, not the row that makes a folder', (await chosen(f)) === 'Bookmarks' && (await f.eval(`document.querySelector('#folders .p-row').classList.contains('create') && !document.querySelector('#folders .create.act') && !document.querySelector('#folders .tick')`)), await chosen(f))
+    await picture(page, 'folders-typed')
+    await keys(page, 'ArrowDown', 'ArrowDown', 'ArrowUp')
+    check('folders: no key reaches the page underneath', (await page.eval('heard.join()')) === '', await page.eval('heard.join()'))
+    const lib = () => f.eval(`document.getElementById('library').selectedOptions[0].textContent.split(' · ')[0]`)
+    const first = await lib()
+    await keys(page, 'PageDown')
+    const next = await lib()
+    await keys(page, 'PageUp')
+    check('folders: Page Down goes to the next library and Page Up back, with the filter as it was', next !== first && (await lib()) === first && (await f.eval(`document.activeElement.id + document.getElementById('folderFilter').value`)) === 'folderFilterbookm' && (await until(async () => (await chosen(f)) === 'Bookmarks', 5000)), `${first} ${next} ${await lib()} ${await chosen(f)}`)
+    const alt = async (key, code, windowsVirtualKeyCode) => { for (const type of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode, modifiers: 1 }); await sleep(120) }
+    const stars = () => f.eval(`document.querySelectorAll('#rating .star.on').length`)
+    await alt('4', 'Digit4', 52)
+    check('folders: Alt and a digit rates, and types nothing', (await stars()) === 4 && (await f.eval(`document.getElementById('folderFilter').value`)) === 'bookm', String(await stars()))
+    await alt('t', 'KeyT', 84)
+    // longer than Curio takes with the folders of the library just gone back to
+    await sleep(1200)
+    const inTags = await f.eval(`document.activeElement.id + document.getElementById('tagPicker').hidden`)
+    await keys(page, 'Escape')
+    check('folders: Alt+T opens the tags, and Escape goes back to the filter', inTags === 'tagInputfalse' && (await f.eval(`document.activeElement.id + document.getElementById('tagPicker').hidden`)) === 'folderFiltertrue', inTags)
+    await f.eval('document.activeElement.blur()')
+    await keys(page, '2')
+    check('folders: with no field in use the digit alone does', (await stars()) === 2, String(await stars()))
+    await f.eval(`document.getElementById('folderFilter').focus()`)
+    // with no pause between: sent once the library gone back to has its folders
+    await f.eval(`(() => { const press = (key) => document.getElementById('folderFilter').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); press('PageDown'); press('PageUp'); press('Enter') })()`)
+    const saved = await until(async () => (await curio.item.query({ library: ctx.library, query: `url CONTAINS "folders=${ctx.runTag}"`, limit: 5 })).items[0], 20000, 400)
+    check('folders: Enter sends to it', saved?.folders.length === 1 && saved.folders[0].id === bookmarks, JSON.stringify(saved?.folders))
+  }
+  await page.close()
+
+  // a panel of its own
+  const panel = await browser.open(`chrome-extension://${id}/panel/panel.html?capture=${rec.id}`)
+  await browser.send('Target.activateTarget', { targetId: panel.targetId })
+  await until(() => panel.eval(`!!document.querySelector('#folders [data-id="${old}"]') && !document.getElementById('send').disabled`), 30000)
+  const at = (folder) => panel.eval(`(() => { const all = document.querySelectorAll('#folders [data-id="${folder}"]'); const e = all[all.length - 1]; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + 60, y: r.y + r.height / 2 } })()`)
+  const click = async (folder, { modifiers = 0, clickCount = 1 } = {}) => {
+    const p = await at(folder)
+    for (const type of ['mousePressed', 'mouseReleased']) await panel.send('Input.dispatchMouseEvent', { type, ...p, button: 'left', clickCount, modifiers })
+    await sleep(80)
+  }
+  const touch = async (folder, ms) => {
+    const p = await at(folder)
+    await panel.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] })
+    await sleep(ms)
+    await panel.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await sleep(500)
+  }
+  await click(bookmarks)
+  await sleep(600)
+  await click(bookmarks)
+  check('folders: a click chooses one, a later click keeps it', (await chosen(panel)) === 'Bookmarks', await chosen(panel))
+  await sleep(600)
+  await click(old)
+  check('folders: a click on another leaves the first', (await chosen(panel)) === 'Old', await chosen(panel))
+  await click(ctx.fixtures, { modifiers: 2 })
+  check('folders: Ctrl and a click adds one', (await chosen(panel)).split(',').sort().join() === 'Fixtures,Old', await chosen(panel))
+  await click(old, { modifiers: 2 })
+  check('folders: and takes one away', (await chosen(panel)) === 'Fixtures', await chosen(panel))
+  await sleep(600)
+  await click(bookmarks)
+  await keys(panel, 'ArrowLeft')
+  check('folders: Left closes a folder', !(await panel.eval(`!!document.querySelector('#folders [data-id="${old}"]')`)) && (await chosen(panel)) === 'Bookmarks')
+  await keys(panel, 'ArrowRight', 'ArrowRight')
+  check('folders: Right opens it, then goes into it', (await chosen(panel)) === 'Old', await chosen(panel))
+  await keys(panel, 'ArrowLeft')
+  check('folders: Left goes to the folder around it', (await chosen(panel)) === 'Bookmarks', await chosen(panel))
+  await panel.eval('document.activeElement.blur()')
+  await keys(panel, 'ArrowDown')
+  check('folders: the arrows work with no field in use', (await chosen(panel)) === 'Old', await chosen(panel))
+  await touch(bookmarks, 750)
+  await touch(ctx.fixtures, 40)
+  check('folders: a held finger adds one, then taps do', (await chosen(panel)).split(',').sort().join() === 'Bookmarks,Fixtures,Old', await chosen(panel))
+  await touch(old, 40)
+  await touch(ctx.fixtures, 40)
+  await touch(bookmarks, 40)
+  await touch(old, 40)
+  check('folders: with all taken away a tap chooses one again', (await chosen(panel)) === 'Old', await chosen(panel))
+  await sleep(600)
+  await click(bookmarks)
+  await click(bookmarks, { clickCount: 2 })
+  check('folders: a double click sends', await until(() => panel.eval(`document.getElementById('send').disabled || !document.getElementById('existing').hidden || !!document.getElementById('status').textContent`), 5000))
+  await panel.close()
+}
+
 /** A button in the extension's note: the note is in a closed shadow root, which the debugging protocol still reaches. */
 async function clickInPage(page, label) {
   const { root } = await page.send('DOM.getDocument', { depth: -1, pierce: true })
@@ -800,6 +917,9 @@ async function collectMore(browser, id, curio, ctx) {
   await browser.send('Target.activateTarget', { targetId: page.targetId })
   w = await watchTab(options, pageUrl)
   await sleep(500)
+  // another picture than the one taken before, which would be in the library already
+  await page.eval(`document.body.style.background = '#e8eef4'`)
+  await sleep(200)
   await w.run('capture-visible')
   const waiting = await w.next('shot', 15000, (s) => s === 'new')
   const opened = waiting && (await panelTarget(browser, waiting.id))
@@ -817,7 +937,7 @@ async function collectMore(browser, id, curio, ctx) {
     const status = there ? await panelStatus(panel) : null
     const rec = await record(options, waiting.id)
     const item = await itemOf(rec)
-    check('Screenshot with no destination: Send saves it', status?.includes(' ok|') && rec?.state === 'added' && item?.ext === 'png', `${status} ${rec?.state} ${rec?.message || ''} ${item?.ext}`)
+    check('Screenshot with no destination: Send saves it', status?.includes(' ok|') && rec?.state === 'added' && item?.ext === 'png' && item.folders.some((x) => x.id === ctx.fixtures), `${status} ${rec?.state} ${rec?.message || ''} ${item?.ext} ${JSON.stringify(item?.folders)}`)
     // the panel in the page has closed itself by now
     await panel.close()
   }
@@ -898,7 +1018,8 @@ async function ruleChecks(browser, id, curio, ctx) {
   const settings = await options.eval('chrome.storage.local.get("settings").then((s) => s.settings)')
   await options.eval(`chrome.storage.local.set({ settings: { ...${JSON.stringify(settings)}, senderIdle: 1000 } })`)
   const closed = await until(() => options.eval(`chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] }).then((c) => c.length === 0)`), 30000, 1000)
-  check('Sender: the offscreen document closes with nothing to do', !!closed)
+  const holding = closed ? '' : await options.eval(`chrome.storage.session.get(null).then((s) => JSON.stringify(Object.entries(s).filter(([k, r]) => k.startsWith('capture:') && r.draft?.shot && (r.existing || !['added', 'queued', 'handed', 'failed', 'unknown'].includes(r.state))).map(([, r]) => [r.via, r.state, !!r.existing, r.draft.kind, r.dest, r.ids, r.at])))`)
+  check('Sender: the offscreen document closes with nothing to do', !!closed, holding)
   await page.eval(`(() => { const img = document.createElement('img'); img.id = 'pic2'; img.src = '/png?w=233&h=100&c=228844&k=' + encodeURIComponent(location.search + '-idle'); img.style.cssText = 'position: fixed; left: 700px; top: 300px'; document.body.append(img) })()`)
   await sleep(800)
   await altClick(page, await at('#pic2'))
@@ -1113,7 +1234,8 @@ async function sideChecks(browser, id, curio, ctx) {
     const fromItem = fromPage?.ids?.[0] ? await curio.item.get({ library: fromPage.dest.library, id: fromPage.ids[0] }) : null
     check('Folders between saves: a drag from the page dropped on a folder saves it there, read by the page', fromPage?.state === 'added' && !!fromItem?.folders.some((f) => f.id === ctx.fixtures) && fromItem.url === pageUrl && (await between()), `${!!row} ${!!data} ${fromPage?.state} ${fromItem?.folders?.map((f) => f.id)} ${fromItem?.url}`)
     // from elsewhere, with no page holding the drag: the form takes it with that folder and sends it
-    const addr = src + (src.includes('?') ? '&' : '?') + 'between=' + ctx.runTag
+    // a picture of its own, as one just saved would be in the library already
+    const addr = `http://127.0.0.1:${WEB}/png?w=74&h=74&c=13579b&between=${ctx.runTag}`
     if (row) await dropOnStand({ items: [{ mimeType: 'text/uri-list', data: addr }] })
     const said = row && (await panelStatus(stand))
     const back = said && (await until(between, 5000))
@@ -1782,8 +1904,9 @@ try {
   if (!opt.one) await pass(browser, id, options, curio, ctxOf(second, secondFixtures), { plain: { midway: true }, srcset: { cold: true } })
   const last = await pass(browser, id, options, curio, ctxOf(firstLib, firstFixtures), opt.one ? { plain: { midway: true }, srcset: { cold: true } } : {})
   if (last && (!opt.only || opt.only.includes('name'))) await nameChecks(browser, id, options, last.rec)
+  if (last && (!opt.only || opt.only.includes('folders'))) await folderChecks(browser, id, options, curio, ctxOf(firstLib, firstFixtures), last.rec)
   if (last && !opt.only) await panelSend(browser, id, curio, ctxOf(firstLib, firstFixtures), last.rec)
-  if (!opt.only) await extras(browser, id, options, curio, ctxOf(firstLib, firstFixtures))
+  if (!opt.only || opt.only.includes('other')) await extras(browser, id, options, curio, ctxOf(firstLib, firstFixtures))
   if (!opt.only || opt.only.includes('collect')) {
     await collect(browser, id, curio, ctxOf(firstLib, firstFixtures))
     await collectMore(browser, id, curio, ctxOf(firstLib, firstFixtures))

@@ -482,6 +482,15 @@ async function run() {
       await ctrl('z')
       check('Name: undo takes the pasted text back', (await nameIs()).startsWith('ab|'), await nameIs())
     }
+    const picked = () => bidi.eval(form, `[...new Set([...document.querySelectorAll('#folders .p-row.on')].map((r) => r.dataset.all ? 'All' : r.querySelector('.name').textContent))].join()`)
+    const firstFolder = await bidi.eval(form, `document.querySelector('#folders .p-row[data-id] .name').textContent`)
+    await bidi.eval(form, `document.getElementById('folderFilter').focus()`)
+    await press(firstFolder.slice(0, 4))
+    check('Folders: typing chooses the first match', (await picked()) === firstFolder, `${firstFolder}: ${await picked()}`)
+    await press('\uE00C')
+    await bidi.eval(form, `document.querySelector('#folders .p-row[data-all]').click()`)
+    await press('\uE015')
+    check('Folders: Down goes from All to the first folder', (await picked()) === firstFolder, `${firstFolder}: ${await picked()}`)
     await bidi.closeTab(form)
 
     // 5. In-page SVG + Canvas + Blob bytes over runtime.connect ('bytes:' port -> Firefox in-process sender)

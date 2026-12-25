@@ -54,7 +54,7 @@ export function renderRating(box, rating, onPick) {
     b.type = 'button'
     b.className = 'star' + (n <= rating ? ' on' : '')
     b.append(icon(n <= rating ? 'star-filled' : 'star', 16))
-    b.title = `${n}`
+    b.title = `${n} (Alt+${n})`
     b.setAttribute('aria-label', `${n}`)
     b.setAttribute('role', 'radio')
     b.setAttribute('aria-checked', String(n === rating))
