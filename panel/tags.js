@@ -120,8 +120,9 @@ export function render(box, input, list, colors, onRemove) {
     chip.addEventListener('auxclick', (e) => e.button === 1 && onRemove(i))
     return chip
   })
-  const keep = box.querySelector('#keepTags')
-  box.replaceChildren(...chips, input, ...(keep ? [keep] : []))
+  // the field itself stays where it is, or it would lose the cursor
+  for (const old of box.querySelectorAll('.chip')) old.remove()
+  input.before(...chips)
 }
 
 /**
