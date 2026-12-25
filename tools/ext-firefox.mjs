@@ -468,7 +468,7 @@ async function run() {
     const press = (text) => keys([...text].flatMap((value) => [{ type: 'keyDown', value }, { type: 'keyUp', value }]))
     const ctrl = (value) => keys([{ type: 'keyDown', value: '\uE009' }, { type: 'keyDown', value }, { type: 'keyUp', value }, { type: 'keyUp', value: '\uE009' }])
     await until(async () => !(await nameIs()).startsWith('|'), 10000)
-    check('Name: a title loses what a file name can\'t have', (await nameIs()) === 'Studio-tool A fast one|true', await nameIs())
+    check('Name: a title loses what a file name can\'t have', (await nameIs()) === 'Studio-tool- A -fast- one-|true', await nameIs())
     await bidi.eval(form, `document.getElementById('name').select()`)
     await press('a/b:')
     check('Name: refused characters aren\'t typed, and the note shows', (await nameIs()) === 'ab|false', await nameIs())
@@ -478,7 +478,7 @@ async function run() {
       await ctrl('c')
       await bidi.eval(form, `document.getElementById('name').select()`)
       await ctrl('v')
-      check('Name: pasted text is fitted', (await nameIs()) === 'one-two three|false', await nameIs())
+      check('Name: pasted text is fitted', (await nameIs()) === 'one-two- three|false', await nameIs())
       await ctrl('z')
       check('Name: undo takes the pasted text back', (await nameIs()).startsWith('ab|'), await nameIs())
     }

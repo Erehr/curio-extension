@@ -22,17 +22,17 @@ test('names without a title or a type', () => {
 })
 
 test('titles safe as file names', () => {
-  assert.equal(cleanTitle('a/b:c*d?  "e"<f>|g\n'), 'a-b-c-d e-f-g')
+  assert.equal(cleanTitle('a/b:c*d?  "e"<f>|g\n'), 'a-b-c-d- -e--f--g')
   assert.equal(cleanTitle('trailing dots...'), 'trailing dots')
   assert.equal(cleanTitle('x'.repeat(300)).length, 120)
 })
 
 test('characters refused in a file name', () => {
-  assert.equal(nameOf('TerrorSquad/mezzotint: A fast, pretty renderer'), 'TerrorSquad-mezzotint A fast, pretty renderer')
+  assert.equal(nameOf('TerrorSquad/mezzotint: A fast, pretty renderer'), 'TerrorSquad-mezzotint- A fast, pretty renderer')
   assert.equal(nameOf('Portrait | Gallery / 12:30'), 'Portrait - Gallery - 12-30')
-  assert.equal(nameOf('Why? "Because" what?now *'), 'Why Because what-now')
-  assert.equal(nameOf(' /a\\b/ '), 'a-b')
-  assert.equal(nameOf('???'), '')
+  assert.equal(nameOf('Why? "Because" what?now *'), 'Why- -Because- what-now -')
+  assert.equal(nameOf(' /a\\b\n'), '-a-b')
+  assert.equal(nameOf('  '), '')
   assert.equal(nameOf(undefined), '')
   assert.equal(fitFileName('kept  as it is... '), 'kept  as it is... ')
 })

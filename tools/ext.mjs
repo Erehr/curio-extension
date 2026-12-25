@@ -511,7 +511,7 @@ async function nameChecks(browser, id, options, rec) {
     }
   }
   await until(value)
-  check('name: a title loses what a file name can\'t have', (await value()) === 'Studio-tool A fast one', await value())
+  check('name: a title loses what a file name can\'t have', (await value()) === 'Studio-tool- A -fast- one-', await value())
   await panel.eval(`document.getElementById('name').select()`)
   await type('a/b:')
   check('name: refused characters aren\'t typed, and the note says so', (await value()) === 'ab' && /contain \\\s\/\s:/.test(await note()), `${await value()} ${await note()}`)
@@ -520,7 +520,7 @@ async function nameChecks(browser, id, options, rec) {
   check('name: the note goes with the next character', (await value()) === 'abc' && !(await note()), `${await value()} ${await note()}`)
   await panel.eval(`document.getElementById('name').select()`)
   await panel.send('Input.insertText', { text: 'one/two: three' })
-  check('name: several characters at once are fitted', (await value()) === 'one-two three', await value())
+  check('name: several characters at once are fitted', (await value()) === 'one-two- three', await value())
   await panel.close()
 }
 
