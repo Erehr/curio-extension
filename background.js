@@ -319,13 +319,13 @@ async function command(name, tab) {
   if (name === 'capture-region') return askCrop(tab)
 }
 
-/** The shortcut that saves the page with no form: a link in the last library, in no folder. */
+/** The shortcut that saves the page with no form: a link in the library open in Curio, else the last one, in no folder. */
 const SAVE_PAGE_ALL = 'save-page-all'
 
 async function allOf() {
   const d = await store.dest()
-  const libs = await libraries()
-  const library = d.last?.library && libs.some((l) => dst.libraryKey(l) === d.last.library) ? d.last.library : libs[0] ? dst.libraryKey(libs[0]) : null
+  const { list: libs, open } = await librariesNow()
+  const library = open || (d.last?.library && libs.some((l) => dst.libraryKey(l) === d.last.library) ? d.last.library : libs[0] ? dst.libraryKey(libs[0]) : null)
   return library ? { library, folders: [], tags: [] } : undefined
 }
 
@@ -553,18 +553,20 @@ async function openPanel(captureId, windowId = null, tabId = null) {
   return chrome.windows.create({ url, type: 'popup', ...PANEL, ...pos })
 }
 
-/** The libraries as last listed; listed again when older than a minute and Curio answers quickly. */
-async function libraries() {
+/**
+ * The libraries, and the one open in Curio; asked for at each save, since a window may have changed library a moment ago.
+ * With no quick answer they are the ones last listed, and none counts as open.
+ */
+async function librariesNow() {
   const cached = await store.libraries()
-  if (cached && Date.now() - cached.at < 60000) return cached.list
   try {
     const conn = await store.conn()
-    if (!conn.token) return cached?.list || []
-    const list = await Promise.race([client(conn).library.list(), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 3000))])
+    if (!conn.token) return { list: cached?.list || [], open: null }
+    const list = await Promise.race([client(conn).library.list(), new Promise((_, no) => setTimeout(() => no(new Error('slow')), cached ? 1000 : 3000))])
     await store.setLibraries(list)
-    return list
+    return { list, open: dst.openLibrary(list) }
   } catch {
-    return cached?.list || []
+    return { list: cached?.list || [], open: null }
   }
 }
 
@@ -637,7 +639,8 @@ async function start({ raw, tab, pageUrl, frameUrl = null, frameId = 0, ask = fa
   const host = C.hostOf(pageUrl)
   const d = await store.dest()
   const ruled = dest ? Rules.apply(d.rules, draft, host) : null
-  const r = ruled ? { dest: { ...dest, tags: [...new Set([...(dest.tags || []), ...ruled.tags])] }, from: 'zone', asked: null, rules: { ...ruled, ask: false } } : dst.resolve(draft, d, await libraries(), host, { rememberFolder: settings.rememberFolder, keepTags: settings.keepTags })
+  const { list, open } = ruled ? { list: [], open: null } : await librariesNow()
+  const r = ruled ? { dest: { ...dest, tags: [...new Set([...(dest.tags || []), ...ruled.tags])] }, from: 'zone', asked: null, rules: { ...ruled, ask: false } } : dst.resolve(draft, d, list, host, { rememberFolder: settings.rememberFolder, keepTags: settings.keepTags, open })
   if (r.rules.selectors.length && tab?.id != null && tab.id >= 0) draft.tags = C.tags(JSON.stringify([...draft.tags, ...(await tagsFrom(tab.id, frameId, r.rules.selectors))]))
   const rec = { ...cap.make({ draft, dest: r.dest, trigger, tabId: tab?.id ?? null, frameId, asked: r.asked }), makeFolders: settings.makeFolders, from: r.from, ruleTags: r.rules.tags }
   await forgetOld()

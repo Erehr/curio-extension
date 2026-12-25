@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { rows, filtered, view } from '../panel/folders.js'
 import { sections, recommended, groupRows } from '../panel/tags.js'
 import { split } from '../panel/choices.js'
+import { firstChoice } from '../panel/libraries.js'
 
 const folders = [
   { id: 1, parentId: null, name: 'Concept art', sortOrder: 0, pinned: false, count: 3 },
@@ -76,4 +77,15 @@ test('the library\'s own choice fields show at once, a plugin\'s behind More fie
   const { own, more } = split([f('mine', 'user'), f('theirs', 'reader'), f('old')])
   assert.deepEqual(own.map((x) => x.key), ['mine', 'old'])
   assert.deepEqual(more.map((x) => x.key), ['theirs'])
+})
+
+test('the library starts as the one open in Curio, unless one is wanted', () => {
+  const libs = [{ id: 'a', state: 'closed', default: false }, { id: 'b', state: 'window', default: false }, { id: 'c', state: 'window', default: true }]
+  assert.equal(firstChoice(libs, null, 'a'), 'c', 'of two windows the one used last')
+  assert.equal(firstChoice(libs, 'b', 'a'), 'b')
+  assert.equal(firstChoice(libs, null, 'a', false), 'a', 'a list from before says nothing of what is open now')
+  const none = libs.map((l) => ({ ...l, state: l.default ? 'background' : 'closed' }))
+  assert.equal(firstChoice(none, null, 'a'), 'a', 'with no window the last one saved to')
+  assert.equal(firstChoice(none, null, null), 'c')
+  assert.equal(firstChoice([], null, null), null)
 })

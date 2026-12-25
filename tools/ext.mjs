@@ -125,6 +125,8 @@ async function opened(f) {
 /** Destinations as the extension remembers them after a save into the fixtures: the last one, and the library's own folders, which the next save starts from. */
 function destOf(ctx, rules = [FOLLOW]) {
   const kept = { folders: [ctx.fixtures], tags: [ctx.runTag] }
+  // a save goes to the library open in Curio, so another one needs a rule that names it
+  if (ctx.closed) rules = [{ id: 'run-library', name: 'Into the run\'s library', matching: 'any', conditions: ['127.0.0.1', 'localhost'].map((value) => ({ field: 'site', op: 'is', value })), library: ctx.library, ...kept }, ...rules]
   return { last: { library: ctx.library, ...kept }, recents: [], perLibrary: { [ctx.library]: kept }, aliases: {}, recentTags: [], rules }
 }
 
@@ -524,6 +526,43 @@ async function nameChecks(browser, id, options, rec) {
   await panel.close()
 }
 
+/** Where the panel, the drag card and a save without the panel go: to the library open in Curio, though the last save went to another. */
+async function openLibraryChecks(browser, options, ctx, other) {
+  console.log('-- the open library')
+  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify({ ...destOf(ctx), last: { library: other.id, folders: [], tags: [] } })} })`)
+  const page = await browser.open(`http://127.0.0.1:${WEB}/collect.html?open=${ctx.runTag}`)
+  await browser.send('Target.activateTarget', { targetId: page.targetId })
+  await sleep(500)
+  for (const type of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'd', code: 'KeyD', windowsVirtualKeyCode: 68, modifiers: 1 })
+  const at = (id) => async () => { const w = await framedPanel(browser, id === 'library' ? 'panel' : 'drop'); return w && (await w.eval(`document.getElementById('${id}').value`)) }
+  const inPanel = await until(at('library'), 15000)
+  check('open library: the panel starts there, not at the last one saved to', inPanel === ctx.library, `${inPanel} ${other.id}`)
+  const f = await framedPanel(browser, 'panel')
+  await f?.eval(`document.getElementById('cancel').click()`).catch(() => {})
+  await sleep(500)
+  browser.dragData = null
+  await page.send('Input.setInterceptDrags', { enabled: true })
+  const pic = await page.eval(`(() => { const r = document.querySelector('#pic').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+  const data = await startDrag(browser, page, pic)
+  const onCard = data && (await until(at('dropLibrary'), 8000))
+  check('open library: so does the card of a drag', onCard === ctx.library, `${onCard} ${other.id}`)
+  if (data) await freeMouse(page, data)
+  const w = await watchTab(options, `http://127.0.0.1:${WEB}/collect.html?open=${ctx.runTag}`)
+  const toOther = (more = {}) => options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify({ ...destOf(ctx), last: { library: other.id, folders: [], tags: [] }, ...more })} })`)
+  const link = await page.eval(`(() => { const a = document.getElementById('lnk'); a.href = '/about.html?open=${ctx.runTag}'; const r = a.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`)
+  await toOther()
+  await altClick(page, link)
+  const quick = await w.next('alt')
+  check('open library: an Alt+click goes there', quick?.dest?.library === ctx.library, quick?.dest?.library)
+  await page.eval(`document.getElementById('lnk').href = '/about.html?ruled=${ctx.runTag}'`)
+  await toOther({ rules: [{ conditions: [{ field: 'site', op: 'is', value: '127.0.0.1' }], library: other.id, folders: [] }] })
+  await altClick(page, link)
+  const ruled = await w.next('alt')
+  check('open library: unless a site rule names another', ruled?.from === 'rule' && ruled?.dest?.library === other.id, `${ruled?.from} ${ruled?.dest?.library}`)
+  await page.close()
+  await options.eval(`chrome.storage.local.set({ dest: ${JSON.stringify(destOf(ctx))} })`)
+}
+
 /** Choosing a folder by keyboard, mouse and finger: in the panel over a page as its shortcut opens it, then in a panel of its own. */
 async function folderChecks(browser, id, options, curio, ctx, rec) {
   console.log('-- folders: keyboard, mouse, finger')
@@ -622,6 +661,8 @@ async function folderChecks(browser, id, options, curio, ctx, rec) {
   const panel = await browser.open(`chrome-extension://${id}/panel/panel.html?capture=${rec.id}`)
   await browser.send('Target.activateTarget', { targetId: panel.targetId })
   await until(() => panel.eval(`!!document.querySelector('#folders [data-id="${old}"]') && !document.getElementById('send').disabled`), 30000)
+  const [starts, offered] = await panel.eval(`[document.getElementById('library').value, !document.getElementById('asked').hidden]`)
+  check('folders: a library a page only asks for is offered, not taken', starts === ctx.library && (!rec.asked || offered), `${starts} ${offered}`)
   const at = (folder) => panel.eval(`(() => { const all = document.querySelectorAll('#folders [data-id="${folder}"]'); const e = all[all.length - 1]; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + 60, y: r.y + r.height / 2 } })()`)
   const click = async (folder, { modifiers = 0, clickCount = 1 } = {}) => {
     const p = await at(folder)
@@ -1933,11 +1974,17 @@ try {
   if (!LINUX) check('Pairing: Curio made a token', !!paired)
   const options = await browser.open(`chrome-extension://${id}/options/options.html`)
   await options.eval(`chrome.storage.local.set({ conn: { port: ${port}, token: ${JSON.stringify(paired || api.token)} }, settings: { v: 1, off: [], minSize: 24, eagle: true, makeFolders: false, keepTags: false, cookies: true, loopbackPort: ${WEB} }, dest: ${JSON.stringify({ rules: [FOLLOW] })} })`)
+  // the panel starts at the library open in Curio's window, which the fixtures count on.
+  // Held in the background first: showing its window then counts as used, where a new process's counts only if Windows gives it focus.
+  await curio.folder.list({ library: firstLib.id })
+  await curio.library.open({ library: firstLib.id })
+  check(`${FIRST} is open in the window used last`, !!(await until(async () => (await curio.library.list()).some((l) => l.id === firstLib.id && l.default && l.state === 'window'), 15000)), (await curio.library.list()).map((l) => `${l.name} ${l.state}${l.default ? ' default' : ''}`).join(', '))
   const ctxOf = (lib, fixtures) => ({ library: lib.id, libraryName: lib.name, fixtures, runTag })
-  if (!opt.only) await largeFile(browser, id, options, curio, ctxOf(second, secondFixtures))
-  if (!opt.one) await pass(browser, id, options, curio, ctxOf(second, secondFixtures), { plain: { midway: true }, srcset: { cold: true } })
+  if (!opt.only) await largeFile(browser, id, options, curio, { ...ctxOf(second, secondFixtures), closed: true })
+  if (!opt.one) await pass(browser, id, options, curio, { ...ctxOf(second, secondFixtures), closed: true }, { plain: { midway: true }, srcset: { cold: true } })
   const last = await pass(browser, id, options, curio, ctxOf(firstLib, firstFixtures), opt.one ? { plain: { midway: true }, srcset: { cold: true } } : {})
   if (last && (!opt.only || opt.only.includes('name'))) await nameChecks(browser, id, options, last.rec)
+  if (!opt.only || opt.only.includes('open')) await openLibraryChecks(browser, options, ctxOf(firstLib, firstFixtures), second)
   if (last && (!opt.only || opt.only.includes('folders'))) await folderChecks(browser, id, options, curio, ctxOf(firstLib, firstFixtures), last.rec)
   if (last && !opt.only) await panelSend(browser, id, curio, ctxOf(firstLib, firstFixtures), last.rec)
   if (!opt.only || opt.only.includes('other')) await extras(browser, id, options, curio, ctxOf(firstLib, firstFixtures))

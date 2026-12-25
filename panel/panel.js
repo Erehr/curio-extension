@@ -32,6 +32,9 @@ const SIZE = { width: 560, height: 540 }
 /** @type {{ ops: Set<string>, params: Record<string, string[]> } | null} */ let caps = null
 /** @type {any[]} */ let libs = []
 /** @type {string | null} */ let library = null
+/** The library chosen by hand, which stays for what comes next. @type {string | null} */ let picked = null
+/** Whether `libs` is Curio's own answer rather than the one kept from before. */
+let libsLive = false
 let lists = { folders: /** @type {any[]} */ ([]), tags: /** @type {any[]} */ ([]), tagGroups: /** @type {any[]} */ ([]), fields: /** @type {any[]} */ ([]) }
 let rating = 0
 let favorite = false
@@ -236,7 +239,7 @@ async function open(c) {
     const mode = store.themeModeOf(await store.settings())
     if (mode === 'curio') applyTheme(mode, t)
   }, () => {})
-  await loadLibraries(what?.capture?.dest?.library || asked?.library || null)
+  await loadLibraries(wantedBy(what?.capture))
   if (!$('dropCard').hidden) showDrops()
   listen()
   ready = true
@@ -244,18 +247,23 @@ async function open(c) {
 
 // ---- libraries, folders, tags ----
 
+/** The library a page or a rule gave the capture; that it would be the last one again is no choice, and one a page only asks for waits for Use. */
+const wantedBy = (rec) => (rec?.dest && rec.from !== 'last' ? rec.dest.library : null)
+
 async function loadLibraries(wanted) {
   const cached = await store.libraries()
   if (cached && !libs.length) libs = cached.list
   try {
     libs = await curio.library.list()
+    libsLive = true
     await store.setLibraries(libs)
   } catch (e) {
+    libsLive = false
     if (e.code === 'unauthorized' || e.code === 'not_allowed') return showSetup(e.message)
     status(e.message, 'error')
   }
   const d = await store.dest()
-  library = Libs.firstChoice(libs, wanted || library, d.last?.library || null)
+  library = Libs.firstChoice(libs, wanted || picked, d.last?.library || null, libsLive)
   Libs.render($('library'), libs, library)
   const explicitDest = what?.capture?.dest && what.capture.dest.library === library && what.capture.from !== 'last' ? { folders: what.capture.dest.folders, tags: what.capture.dest.tags } : null
   await libraryChanged(explicitDest)
@@ -497,7 +505,7 @@ async function usePreset(id) {
     status(S.missingLibrary, 'error')
     return markPreset()
   }
-  library = x.library
+  library = picked = x.library
   $('library').value = library
   // a preset's tags are the tags, whatever was kept before
   tags = []
@@ -546,6 +554,7 @@ function nextLibrary(by) {
   if (!library || open.length < 2) return
   const at = open.findIndex((o) => o.value === select.value)
   select.value = open[(at + by + open.length) % open.length].value
+  picked = select.value
   libraryChanged({ soon: true })
 }
 
@@ -1147,7 +1156,7 @@ async function showCapture(id) {
   if (!rec) return
   sending = null
   setCapture(rec)
-  if (curio) await loadLibraries(rec.dest?.library || null)
+  if (curio) await loadLibraries(wantedBy(rec))
 }
 
 /** What the worker left for this panel, taken once: for the side panel of this browser window, or for the panel's own window. */
@@ -1209,8 +1218,12 @@ async function wake() {
   try {
     libs = await curio.library.list()
     await store.setLibraries(libs)
+    // with nothing in the form and no library chosen by hand, another one opened in Curio meanwhile is the one
+    const next = what || picked ? library : Libs.firstChoice(libs, null, library)
+    const other = next !== library
+    library = next
     Libs.render($('library'), libs, library)
-    await libraryChanged({ keep: true, tags }, true)
+    await libraryChanged(other ? null : { keep: true, tags }, true)
     if (!$('dropCard').hidden) drawDrops(true)
   } catch {}
 }
@@ -1254,7 +1267,7 @@ function showDrops() {
 /** The folders of the chosen library, as the drag card has them: All first, recently used ones above the tree. */
 async function drawDrops(fresh) {
   const d = await store.dest()
-  dropLib = Libs.firstChoice(libs, dropLib || library, d.last?.library || null)
+  dropLib = Libs.firstChoice(libs, picked, d.last?.library || null, libsLive)
   const lib = dropLib
   Libs.render($('dropLibrary'), libs, lib)
   $('dropSwatch').style.background = libs.find((l) => dst.libraryKey(l) === lib)?.color || ''
@@ -1404,7 +1417,10 @@ function wire() {
   guardName($('name'), $('nameTip'))
   $('pick').addEventListener('click', () => $('file').click())
   $('file').addEventListener('change', () => $('file').files[0] && setFile($('file').files[0]))
-  $('library').addEventListener('change', () => libraryChanged())
+  $('library').addEventListener('change', () => {
+    picked = $('library').value
+    libraryChanged()
+  })
   $('folderFilter').addEventListener('input', () => {
     selection.typed()
     drawFolders()
@@ -1434,7 +1450,7 @@ function wire() {
   $('fileExisting').addEventListener('click', fileExisting)
   $('useAsked').addEventListener('click', async () => {
     if (!asked) return
-    library = asked.library
+    library = picked = asked.library
     $('library').value = library
     const { ids, paths } = dst.splitFolders(asked.folders)
     $('asked').hidden = true
@@ -1456,6 +1472,7 @@ function wire() {
       if (side && !sending) {
         reset()
         selection.set([])
+        picked = null
         drawFolders()
         status('')
         showDrops()
@@ -1472,7 +1489,7 @@ function wire() {
   $('dropGlyph').append(icon('photo', 36))
   $('dropLibrary').after(icon('chevron-down', 13))
   $('dropLibrary').addEventListener('change', () => {
-    dropLib = $('dropLibrary').value
+    dropLib = picked = $('dropLibrary').value
     drawDrops(true)
   })
   if (side) {
@@ -1547,6 +1564,14 @@ async function dragCard(grant) {
   libs = (await store.libraries())?.list || []
   const conn = await store.conn()
   dropClient = conn.token ? connection.client(conn) : null
+  // which library is open now, unless Curio is slow to say: later it would change under the pointer
+  const fresh = dropClient?.library.list().catch(() => null)
+  const now = await Promise.race([fresh, new Promise((r) => setTimeout(r, 300))])
+  if (now) {
+    libs = now
+    libsLive = true
+    store.setLibraries(now)
+  }
   const off = (text) => {
     $('dropOff').textContent = text
     $('dropOff').hidden = !text

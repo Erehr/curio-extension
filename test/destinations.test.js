@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { resolve, findLibrary, hostMatches, resolvePaths, folderPath, label, remember, rememberedFolders } from '../lib/destinations.js'
+import { resolve, openLibrary, findLibrary, hostMatches, resolvePaths, folderPath, label, remember, rememberedFolders } from '../lib/destinations.js'
 
 const LIBS = [
   { id: 'lib-a', name: 'Inspiration', state: 'window', default: true },
@@ -65,6 +65,25 @@ test('rules: a followed page\'s hint first, then the rules\' place, then the las
   assert.equal(elsewhere.from, 'last')
   assert.deepEqual(elsewhere.dest.tags, ['web', 'pic'])
   assert.equal(resolve({ hints: {}, kind: 'link' }, state, LIBS, 'other.test').dest.tags.length, 1)
+})
+
+test('with no place named, a save goes to the library open in Curio', () => {
+  assert.equal(openLibrary(LIBS), 'lib-a')
+  assert.equal(openLibrary([{ ...LIBS[0], state: 'closed' }, { ...LIBS[1], state: 'window' }]), null)
+  const state = { ...DEST, perLibrary: { 'lib-b': { folders: [2], tags: [] } } }
+  const to = (draft, d = state, opts = {}) => resolve(draft, d, LIBS, 'example.com', { rememberFolder: 'always', keepTags: true, open: 'lib-b', ...opts })
+  const plain = to({ hints: {} })
+  assert.equal(plain.from, 'last')
+  assert.deepEqual(plain.dest, { library: 'lib-b', folders: [2], tags: ['web'], folderPaths: undefined })
+  assert.deepEqual(to({ hints: {} }, state, { rememberFolder: undefined }).dest.folders, [])
+  assert.equal(to({ hints: {} }, state, { open: null }).dest.library, 'lib-a')
+  assert.equal(to({ hints: {} }, { ...state, last: null }).dest, null)
+  // a rule and a followed page still name their own, and a page not followed doesn't
+  assert.equal(to({ hints: {} }, { ...state, rules: [{ conditions: [{ field: 'site', op: 'is', value: 'example.com' }], library: 'lib-a', folders: [] }] }).dest.library, 'lib-a')
+  assert.equal(to({ hints: { library: 'Inspiration' } }, { ...state, ...FOLLOWED }).dest.library, 'lib-a')
+  assert.equal(to({ hints: { library: 'Inspiration' } }).dest.library, 'lib-b')
+  // folders a page names without a library are those of the open one
+  assert.equal(to({ hints: { folders: [2] } }, { ...state, ...FOLLOWED }).dest.library, 'lib-b')
 })
 
 test('no destination yet: none, and the panel opens', () => {
