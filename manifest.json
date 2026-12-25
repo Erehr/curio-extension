@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Send to Curio",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Save pictures, media and links from the browser to Curio.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAz+Bst5KC/XRuEjPklRs4FGLs3M2BewtkPlxMaShFWz2qJRo6x2Vtk1fnCCyXochfTgNk/2TxyaNGTrbBxiiywchLFQeuRyTay3hgHdSyLroaOWWsqENfMK5VCydVq4RndzYw/EzKMCEFIq72TfCAJlg/lDxixkCbzNgntMSD6pHicGMeR0wXYEZ2jOLlhrP9LDe/OoqEyFP2rTCSmy4wz/OjxmZ/bBLtraqhNrMJ9apHAdVUyXXUDXMAalH1rJ+dQXcdx+iMNjema69uxtQ7A8ZLnCGobB/YOz4zpgwzd/ZnY6XgPQglp46T4r1FbzIeMtdnx20a9k+kCB3+F+k4VwIDAQAB",
