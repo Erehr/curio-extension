@@ -41,16 +41,16 @@
 |---|---|
 | **Right-click › Save to Curio** | Opens the save panel for the clicked image, video, audio, link, or page with library, folders, tags, name, notes, rating, custom choice fields, and *Save as link* / *Save with downloader*. |
 | **Alt+Click** | Instant quick-save of the image, video, audio, or link under the pointer without triggering the page's click handler. |
-| **Drag card** | Pull any image or link to reveal a floating drop card with your library selector and folder tree — drop on a folder to save immediately, or drop on the top zone to open the full edit panel. Respects elements the page marks `draggable="true"`. |
-| **Hover button** | Optional *Button* mode places a corner save button over images and videos as you hover. |
+| **Drag card** | Pull any image or link to reveal a floating drop card with the library selector and folder tree — drop on a folder to save immediately, or drop on the top zone to open the full edit panel. Respects elements the page marks `draggable="true"`. |
+| **Hover button** | Optional *Button* mode places a corner save button over images and videos on hover. |
 | **Toolbar menu** | Open an empty panel (paste, drop, or pick files), *Save page as link*, *Screenshot area*, *Screenshot visible tab*, switch *Mode* (*Drag* / *Button* / *None*), and open Options. |
 
 ### Smart Media Extraction & Full-Resolution Upgrades
 - **Deep element inspection**: Finds images beneath transparent overlays, inside shadow roots and frames, largest `srcset` / `<picture>` sources, CSS background images, inline SVGs, `<canvas>`, and `blob:` images (skipping icons below the configured minimum size, 48 px by default).
 - **Automatic full-resolution upgrades**: Tries original/full-size URLs first (falling back to the displayed copy if unavailable) on about 40 hosts: social and art sites (X, Pinterest, Reddit, Bluesky, Pixiv, ArtStation, Behance, Dribbble, Danbooru, Gelbooru, Flickr, Tumblr, Imgur, Midjourney, RedNote, Weibo, Douban, Huaban, Bilibili), GIPHY, Tenor, Unsplash, Pexels, shops (Amazon, Shopify, Taobao/Tmall/1688/AliExpress, JD), publishing platforms (WordPress, Medium, Substack, Wix, Fandom, Blogger), image services (Next.js / Vercel, `images.weserv.nl`, Cloudinary, imgix, Tencent Cloud, Qiniu, Aliyun OSS, Wikimedia) and Bing Images results.
 - **Posts on known sites**: On X, Instagram, Facebook, Pinterest, RedNote, TikTok, Reddit, YouTube and Bluesky, a capture takes its own post's address as its source instead of the feed's, and pictures are named after the post's author and text where the page shows them.
-- **Screenshots & visual page bookmarks**: Area and visible-tab screenshots capture at native screen DPI as PNGs with the source page URL attached. *Save page as link* attaches a tab screenshot as the link's thumbnail so it reflects what you saw without re-fetching. Streaming video/audio (`.m3u8`, `.mpd`, or media `blob:` streams) goes to Curio's downloaders as its post's address on the sites above, and is saved as a page link elsewhere.
-- **Resilient download queue**: Internet URLs are handed to Curio's persistent download queue (`item.add.fromUrls`) with `Referer`, `User-Agent`, full-res `alternates`, and duplicate skipping (`onDuplicate: skip`). When the library already holds the file, the extension says so and offers to add your folders, tags and details to that item or to save another copy. Browser-only bytes (screenshots, canvases, inline SVGs, `blob:`, or when *Download through the browser* is enabled) upload via `item.add.fromBytes` (up to 44 MB inline, up to 2 GB via Curio's upload endpoint).
+- **Screenshots & visual page bookmarks**: Area and visible-tab screenshots capture at native screen DPI as PNGs with the source page URL attached. *Save page as link* attaches a tab screenshot as the link's thumbnail so it reflects what was on screen without re-fetching. Streaming video/audio (`.m3u8`, `.mpd`, or media `blob:` streams) goes to Curio's downloaders as its post's address on the sites above, and is saved as a page link elsewhere.
+- **Resilient download queue**: Internet URLs are handed to Curio's persistent download queue (`item.add.fromUrls`) with `Referer`, `User-Agent`, full-res `alternates`, and duplicate skipping (`onDuplicate: skip`). When the library already holds the file, the extension says so and offers to add the chosen folders, tags and details to that item or to save another copy. Browser-only bytes (screenshots, canvases, inline SVGs, `blob:`, or when *Download through the browser* is enabled) upload via `item.add.fromBytes` (up to 44 MB inline, up to 2 GB via Curio's upload endpoint).
 
 ### Save Panel & Browser Side Panel
 - **Floating card or persistent Side panel**: Opens as a 640 × 640 dialog beside the pointer (or in a popup window on restricted browser pages), or docks permanently in the browser's **Side panel** with optional *Folders between saves* drag-drop mode.
@@ -98,7 +98,7 @@
 | *(unbound)* | Screenshot visible tab area |
 | *(unbound)* | Quick-save page as link to **All** in the last library |
 
-Customize shortcuts via **Options › Shortcuts › Change** (opens your browser's extension shortcuts page).
+Customize shortcuts via **Options › Shortcuts › Change** (opens the browser's extension shortcuts page).
 
 ---
 
