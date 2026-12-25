@@ -3,7 +3,7 @@
 // node tools/ext.mjs                     Edge, headless
 // node tools/ext.mjs --chrome            Chrome instead
 // node tools/ext.mjs --show              a visible window
-// node tools/ext.mjs --only plain,svg    these cases only; `collect` runs the page's own gestures (Alt+click, the drop zone, shortcuts, screenshots), `kept` what the library holds already and what failed; also rules, note, side and fields
+// node tools/ext.mjs --only plain,svg    these cases only; `collect` runs the page's own gestures (Alt+click, the drop zone, shortcuts, screenshots), `kept` what the library holds already and what failed; also name (with a case, as plain,name), rules, note, side and fields
 // node tools/ext.mjs --shots <dir>       pictures of the panel and of a toast
 // EXT_SHOTS=<dir> node tools/ext.mjs --only side   pictures of the side panel's folders and of the drag card turned into the form, with no others
 // node tools/ext.mjs --one               the first library only, not the second library before it
@@ -494,6 +494,33 @@ async function panelSend(browser, id, curio, ctx, rec) {
   const found = await until(async () => { const f = await curio.item.query({ library: ctx.library, query: `tag = "${tag}"`, limit: 5 }); return f.items.length ? f : null }, 60000, 500)
   const item = found?.items[0]
   check('panel: the item has the panel\'s name, folder and tag', found?.items.length === 1 && item.name.startsWith('Sent from the panel') && item.folders.some((f) => f.id === ctx.fixtures), JSON.stringify(found?.items.map((i) => [i.name, i.folders])))
+  await panel.close()
+}
+
+/** The panel's name field: a title comes without what a file name can't have, and typing it does nothing but show the note. */
+async function nameChecks(browser, id, options, rec) {
+  const key = 'capture:' + rec.id
+  await options.eval(`chrome.storage.session.get('${key}').then((s) => { s['${key}'].draft.title = 'Studio/tool: A "fast" one?'; return chrome.storage.session.set(s) })`)
+  const panel = await browser.open(`chrome-extension://${id}/panel/panel.html?capture=${rec.id}`)
+  const value = () => panel.eval(`document.getElementById('name').value`)
+  const note = () => panel.eval(`document.getElementById('nameTip').hidden ? '' : document.getElementById('nameTip').textContent`)
+  const type = async (text) => {
+    for (const c of text) {
+      await panel.send('Input.dispatchKeyEvent', { type: 'keyDown', key: c, text: c })
+      await panel.send('Input.dispatchKeyEvent', { type: 'keyUp', key: c })
+    }
+  }
+  await until(value)
+  check('name: a title loses what a file name can\'t have', (await value()) === 'Studio-tool A fast one', await value())
+  await panel.eval(`document.getElementById('name').select()`)
+  await type('a/b:')
+  check('name: refused characters aren\'t typed, and the note says so', (await value()) === 'ab' && /contain \\\s\/\s:/.test(await note()), `${await value()} ${await note()}`)
+  await picture(panel, 'panel-name')
+  await type('c')
+  check('name: the note goes with the next character', (await value()) === 'abc' && !(await note()), `${await value()} ${await note()}`)
+  await panel.eval(`document.getElementById('name').select()`)
+  await panel.send('Input.insertText', { text: 'one/two: three' })
+  check('name: several characters at once are fitted', (await value()) === 'one-two three', await value())
   await panel.close()
 }
 
@@ -1754,6 +1781,7 @@ try {
   if (!opt.only) await largeFile(browser, id, options, curio, ctxOf(second, secondFixtures))
   if (!opt.one) await pass(browser, id, options, curio, ctxOf(second, secondFixtures), { plain: { midway: true }, srcset: { cold: true } })
   const last = await pass(browser, id, options, curio, ctxOf(firstLib, firstFixtures), opt.one ? { plain: { midway: true }, srcset: { cold: true } } : {})
+  if (last && (!opt.only || opt.only.includes('name'))) await nameChecks(browser, id, options, last.rec)
   if (last && !opt.only) await panelSend(browser, id, curio, ctxOf(firstLib, firstFixtures), last.rec)
   if (!opt.only) await extras(browser, id, options, curio, ctxOf(firstLib, firstFixtures))
   if (!opt.only || opt.only.includes('collect')) {

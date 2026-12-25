@@ -460,6 +460,30 @@ async function run() {
     const plainAdd = curioState.adds.find((a) => a.params.requestId === plainRec?.id)
     check('Standard image capture routes via URL with Referer and User-Agent', plainRec?.state === 'added' && plainAdd?.op === 'item.add.fromUrls' && plainAdd.params.referer === `http://127.0.0.1:${WEB_PORT}/` && /Firefox/.test(plainAdd.params.userAgent), JSON.stringify({ state: plainRec?.state, add: plainAdd?.params }))
 
+    // the panel's name field: a title and pasted text are fitted to a file name, refused characters aren't typed
+    await bidi.eval(opts, `chrome.storage.session.get('capture:${plainRec.id}').then((s) => { s['capture:${plainRec.id}'].draft.title = 'Studio/tool: A "fast" one?'; return chrome.storage.session.set(s) })`)
+    const form = await bidi.openExtensionTab(marionette, `panel/panel.html?capture=${plainRec.id}`)
+    const nameIs = () => bidi.eval(form, `document.getElementById('name').value + '|' + document.getElementById('nameTip').hidden`)
+    const keys = (actions) => bidi.send('input.performActions', { context: form, actions: [{ type: 'key', id: 'keys', actions }] })
+    const press = (text) => keys([...text].flatMap((value) => [{ type: 'keyDown', value }, { type: 'keyUp', value }]))
+    const ctrl = (value) => keys([{ type: 'keyDown', value: '\uE009' }, { type: 'keyDown', value }, { type: 'keyUp', value }, { type: 'keyUp', value: '\uE009' }])
+    await until(async () => !(await nameIs()).startsWith('|'), 10000)
+    check('Name: a title loses what a file name can\'t have', (await nameIs()) === 'Studio-tool A fast one|true', await nameIs())
+    await bidi.eval(form, `document.getElementById('name').select()`)
+    await press('a/b:')
+    check('Name: refused characters aren\'t typed, and the note shows', (await nameIs()) === 'ab|false', await nameIs())
+    // a headless Firefox has a clipboard of its own
+    if (!show) {
+      await bidi.eval(form, `(() => { const n = document.getElementById('notes'); n.value = 'one/two: three'; n.focus(); n.select() })()`)
+      await ctrl('c')
+      await bidi.eval(form, `document.getElementById('name').select()`)
+      await ctrl('v')
+      check('Name: pasted text is fitted', (await nameIs()) === 'one-two three|false', await nameIs())
+      await ctrl('z')
+      check('Name: undo takes the pasted text back', (await nameIs()).startsWith('ab|'), await nameIs())
+    }
+    await bidi.closeTab(form)
+
     // 5. In-page SVG + Canvas + Blob bytes over runtime.connect ('bytes:' port -> Firefox in-process sender)
     for (const caseName of ['svg', 'canvas', 'blob']) {
       const p = await bidi.eval(mediaTab, `fixture.locate(${JSON.stringify(caseName)})`)

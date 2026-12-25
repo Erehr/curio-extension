@@ -122,6 +122,9 @@ footer > button:not(.icon) { height: 28px; min-width: 72px; padding: 0 12px; fon
 .flag-btn { width: 24px; height: 24px; color: var(--text-muted); }
 .flag-btn.fav, .flag-btn.fav:hover { color: #e5686b; }
 .flag-btn.exp, .flag-btn.exp:hover { color: var(--warning); }
+.named { flex: none; position: relative; display: flex; }
+.named input { flex: 1; min-width: 0; }
+#nameTip { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--text) 18%, var(--surface)); border-radius: calc(5px * var(--r)); box-shadow: 0 4px 14px rgba(0, 0, 0, .2); background: var(--surface); color: var(--text); font-size: 12px; pointer-events: none; }
 .choices { display: flex; flex-direction: column; gap: 7px; }
 .choices:empty { display: none; }
 

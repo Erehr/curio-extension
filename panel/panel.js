@@ -7,7 +7,8 @@ import { M } from '../lib/messages.js'
 import { S } from '../lib/strings.js'
 import { MAX_BYTES, MAX_UPLOAD, FINAL, outcome } from '../lib/captures.js'
 import { newCode, pair, ping } from '../lib/pairing.js'
-import { cleanTitle, extOfUrl } from '../lib/naming.js'
+import { cleanTitle, extOfUrl, nameOf } from '../lib/naming.js'
+import { guardName } from './nameField.js'
 import * as Folders from './folders.js'
 import * as Tags from './tags.js'
 import * as Libs from './libraries.js'
@@ -753,7 +754,7 @@ function setCapture(rec) {
   }
   caption()
   $('drop').classList.add('has')
-  $('name').value = d.title || ''
+  $('name').value = nameOf(d.title)
   $('notes').value = d.notes || ''
   rating = typeof d.rating === 'number' ? d.rating : 0
   favorite = !!d.favorite
@@ -1285,6 +1286,7 @@ function wire() {
   })
   // the picker goes with the keyboard, as Tab leaves the tags
   $('tags').addEventListener('focusout', (e) => !e.relatedTarget?.closest?.('#tagPicker, #tags') && setTimeout(() => !$('tags').contains(document.activeElement) && closeTagPicker()))
+  guardName($('name'), $('nameTip'))
   $('pick').addEventListener('click', () => $('file').click())
   $('file').addEventListener('change', () => $('file').files[0] && setFile($('file').files[0]))
   $('library').addEventListener('change', () => libraryChanged())
