@@ -92,14 +92,24 @@
   }, { capture: true })
   on('click', (e) => {
     if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey || e.button !== 0 || !e.isTrusted || C.isOurs(e.target) || !live()) return
+    const target = e.composedPath()[0], point = { x: e.clientX, y: e.clientY }
+    const collectable = (s) => {
+      if (!s?.on || !s.altClick) return null
+      const found = C.findTarget(target, point, s.minSize, s.eagle)
+      return found.el && COLLECTABLE.has(found.kind) ? found : null
+    }
     const s = C.known()
-    if (!s || !s.on || !s.altClick) return
-    const found = C.findTarget(e.composedPath()[0], { x: e.clientX, y: e.clientY }, s.minSize, s.eagle)
-    if (!found.el || !COLLECTABLE.has(found.kind)) return
+    // the first click in a frame, which learns of Alt only with it, comes before the settings: held back as if on, then done as they say
+    const found = collectable(s || C.settings())
+    if (!found) return
     // the browser's own Alt+click downloads a link
     e.preventDefault()
     e.stopImmediatePropagation()
-    save(found, 'alt')
+    if (s) return void save(found, 'alt')
+    C.greet().then(() => {
+      const wanted = collectable(C.known())
+      if (wanted) save(wanted, 'alt')
+    })
   }, { capture: true })
 
   // ---- the drop zone ----

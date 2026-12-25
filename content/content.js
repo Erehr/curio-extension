@@ -35,6 +35,7 @@
   }))
   C.greet = greet
   C.known = () => (known ? settings : null)
+  C.settings = () => settings
 
   const onDown = (e) => e.button === 2 && remember(e)
   function remember(e) {
