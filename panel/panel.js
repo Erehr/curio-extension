@@ -1396,7 +1396,8 @@ function wire() {
     if (!e.defaultPrevented && !$('form').hidden && document.activeElement === document.body && arrowKey(e)) return toFilter()
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.defaultPrevented && !$('form').hidden) {
       const t = /** @type {HTMLElement | null} */ (e.target)
-      if (t?.closest('select, a, summary, #cancel, #options, #presetSave, #presetDelete, #pick, #useAsked, #launchInline, .chip-x, .caret, button.chip')) return
+      // a new line in the notes; Ctrl+Enter sends from there as well
+      if (t?.closest('textarea, select, a, summary, #cancel, #options, #presetSave, #presetDelete, #pick, #useAsked, #fileExisting, #launchInline, .chip-x, .caret, button.chip')) return
       e.preventDefault()
       send()
     } else if (e.key === 'Escape' && !e.defaultPrevented) {
