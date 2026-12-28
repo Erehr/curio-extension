@@ -48,7 +48,7 @@ let keepAliveTurn = Promise.resolve()
 
 /**
  * Firefox ends an event page after 30 s without extension events, and a pending fetch doesn't count, so a send waiting on Curio or a kept screenshot would be lost.
- * An alarm every 20 s is such an event: it runs while the sender works, and while a screenshot is younger than the five idle minutes Chromium keeps its sender for.
+ * An alarm every 20 s is such an event: it runs while the sender works, and for as long as Chromium would keep its sender for a screenshot.
  * Each change looks the alarm up rather than creating it again, since creating it again would put its next firing off.
  */
 function keepAlive() {
@@ -56,7 +56,7 @@ function keepAlive() {
   keepAliveTurn = keepAliveTurn.then(async () => {
     const { working, lastShot } = localSender.activity()
     const idle = (await store.settings()).senderIdle || 60000
-    const want = working || (lastShot > 0 && Date.now() - lastShot < 5 * idle)
+    const want = working || (lastShot > 0 && (Date.now() - lastShot < 5 * idle || (await shotNeeded())))
     const has = !!(await chrome.alarms.get(KEEP_ALIVE).catch(() => null))
     if (want && !has) await chrome.alarms.create(KEEP_ALIVE, { periodInMinutes: 1 / 3 })
     else if (!want && has) await chrome.alarms.clear(KEEP_ALIVE)
@@ -765,14 +765,16 @@ function ensureSender() {
   return p
 }
 
+/** Whether the panel may still send a screenshot, or save another copy of it, which lives only in the sender. */
+const shotNeeded = async () => (await store.allCaptures()).some((rec) => rec.draft?.shot && (rec.existing || !cap.FINAL.has(rec.state)) && Date.now() - rec.at < 30 * 60 * 1000)
+
 /** The sender has had nothing to do for `since` ms, and took its last screenshot `shot` ms ago: closed after the setting's minute, or five while a preview may still be asked for. */
 function senderIdle(since, shot) {
   if (!HAS_OFFSCREEN) return
   const go = async () => {
     const idle = (await store.settings()).senderIdle || 60000
     if (since < idle || shot < 5 * idle || Date.now() - senderUsed < idle) return
-    // a screenshot the panel may still send, or save another copy of, lives only in the sender
-    if ((await store.allCaptures()).some((rec) => rec.draft?.shot && (rec.existing || !cap.FINAL.has(rec.state)) && Date.now() - rec.at < 30 * 60 * 1000)) return
+    if (await shotNeeded()) return
     await chrome.offscreen.closeDocument().catch(() => {})
   }
   senderTurn = senderTurn.then(go, go).catch(() => {})
@@ -942,15 +944,15 @@ async function toastAction(msg, sender) {
 async function fileExisting(id, form = null) {
   let rec = await store.getCapture(id)
   if (!rec?.existing || !rec.ids?.length) throw new Error('That capture is gone')
+  if (form?.dest) {
+    const { draft, dest } = edited(rec, form)
+    rec = { ...rec, draft, dest: dest.library === rec.dest.library ? dest : rec.dest }
+  }
   const { library, folders, tags, annotation, rating, favorite, explicit, fields } = cap.placeOf(rec)
   const conn = await store.conn()
   const curio = client(conn)
   const ids = rec.ids
   const [item] = await curio.item.getMany({ library, ids })
-  if (form?.dest) {
-    const { draft, dest } = edited(rec, form)
-    rec = { ...rec, draft, dest: dest.library === rec.dest.library ? dest : rec.dest }
-  }
   if (!item) throw new Error('That item is gone')
   const had = new Set(Object.entries(item.fields || {}).filter(([, v]) => v != null && v !== '').map(([k]) => k))
   const lacking = Object.entries(fields || {}).filter(([k, v]) => v != null && v !== '' && !had.has(k))
@@ -1035,10 +1037,10 @@ async function cookiesFor(msg) {
   for (const c of [...parted, ...own]) {
     const isNav = d.kind === 'page' || d.kind === 'link'
     if (!same && (c.sameSite === 'strict' || (!isNav && c.sameSite === 'lax'))) continue
-    if (!seen.has(c.name)) {
-      seen.add(c.name)
     // Curio refuses the whole save for one of these
     if (/[\0-\x1f\x7f]/.test(c.name + c.value + c.path)) continue
+    if (!seen.has(c.name)) {
+      seen.add(c.name)
       parts.push(`${c.name}=${c.value}`)
     }
     const domain = c.hostOnly ? String(c.domain || '').replace(/^\.+/, '') : String(c.domain || '').startsWith('.') ? c.domain : `.${c.domain || ''}`

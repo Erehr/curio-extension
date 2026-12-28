@@ -608,7 +608,8 @@ async function run() {
     await bidi.closeTab(idleTab)
 
     // 11. Offline queue: pause Curio -> waits in IndexedDB + keep-alive alarm -> resume Curio -> drains automatically
-    // a short sender idle, so the screenshots above no longer hold the alarm once the queue drains
+    // a short sender idle and none of the screenshots above still to be sent, so they no longer hold the alarm once the queue drains
+    await bidi.eval(opts, `chrome.storage.session.get(null).then((all) => chrome.storage.session.remove(Object.keys(all).filter((k) => all[k]?.draft?.shot)))`)
     await bidi.eval(opts, `chrome.storage.local.get('settings').then(({ settings }) => chrome.storage.local.set({ settings: { ...settings, senderIdle: 1000 } }))`)
     const qTab = await bidi.openTab(mediaUrl)
     await sleep(400)
