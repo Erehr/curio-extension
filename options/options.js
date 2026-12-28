@@ -244,7 +244,18 @@ async function save() {
     hoverSize: num('hoverSize', 20, 48, 20),
     hoverMin: num('hoverMin', 1, 4000, 200),
   })
+  saved('Saved')
+}
+
+function saved(text, tone = '') {
+  $('saved').textContent = text
+  $('saved').className = 'note' + (tone ? ' ' + tone : '')
+}
+
+async function saveAliases() {
   const libs = await libraries()
+  // one that isn't on the list for now is shown by what it is kept by
+  const kept = new Set(Object.values((await store.dest()).aliases))
   const aliases = {}
   const unknown = []
   for (const line of String($('aliases').value).split('\n')) {
@@ -252,11 +263,12 @@ async function save() {
     if (!m) continue
     const lib = findLibrary(m[2], libs, {})
     if (lib) aliases[m[1]] = libraryKey(lib)
+    else if (kept.has(m[2])) aliases[m[1]] = m[2]
     else unknown.push(m[2])
   }
   await store.setDest({ aliases })
-  $('saved').textContent = unknown.length ? `Not on the library list: ${unknown.join(', ')}` : 'Saved'
-  $('saved').className = 'note' + (unknown.length ? ' error' : '')
+  if (unknown.length) saved(`Not on the library list: ${unknown.join(', ')}`, 'error')
+  else saved('Saved')
 }
 
 async function start() {
@@ -309,7 +321,8 @@ async function start() {
   waiting()
   setInterval(() => !document.hidden && waiting(), 3000)
   addEventListener('focus', () => (shortcuts(), Rules.reload()))
-  for (const id of ['off', 'minSize', 'eagle', 'rememberFolder', 'makeFolders', 'cookies', 'browserDownload', 'aliases', 'altClick', 'mode', 'dragOff', 'hoverCorner', 'hoverSize', 'hoverMin']) $(id).addEventListener('change', save)
+  for (const id of ['off', 'minSize', 'eagle', 'rememberFolder', 'makeFolders', 'cookies', 'browserDownload', 'altClick', 'mode', 'dragOff', 'hoverCorner', 'hoverSize', 'hoverMin']) $(id).addEventListener('change', save)
+  $('aliases').addEventListener('change', saveAliases)
   if (c.token) {
     const st = await connection.state(c)
     if (st.state === 'up') connStatus(S.connected(st.info.version), 'ok')
