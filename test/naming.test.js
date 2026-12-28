@@ -13,11 +13,13 @@ test('the extension comes from the address, then Content-Disposition, then the t
 test('a type that contradicts the address wins; jpeg and jpg are one type', () => {
   assert.equal(fileName({ title: 'A', url: 'https://cdn.test/a.jpg', type: 'image/webp' }), 'A.webp')
   assert.equal(fileName({ title: 'A', url: 'https://cdn.test/a.jpeg', type: 'image/jpeg' }), 'A.jpeg')
+  assert.equal(fileName({ title: 'A', url: 'https://cdn.test/a.jpg', type: 'image/jpg' }), 'A.jpg')
   assert.equal(fileName({ title: 'A', url: 'https://cdn.test/a.php', type: 'image/gif' }), 'A.gif')
 })
 
 test('names without a title or a type', () => {
   assert.equal(fileName({ url: 'https://x.test/a/blue%20sky.png' }), 'blue sky.png')
+  assert.equal(fileName({ url: 'https://x.test/a/100%.png' }), '100%.png', 'an address with a lone %')
   assert.equal(fileName({ url: 'https://x.test/' }), 'download.bin')
 })
 
@@ -25,6 +27,8 @@ test('titles safe as file names', () => {
   assert.equal(cleanTitle('a/b:c*d?  "e"<f>|g\n'), 'a-b-c-d- -e--f--g')
   assert.equal(cleanTitle('trailing dots...'), 'trailing dots')
   assert.equal(cleanTitle('x'.repeat(300)).length, 120)
+  assert.equal(cleanTitle('x'.repeat(119) + '\u{1F600}'), 'x'.repeat(119), 'no half of an emoji')
+  assert.equal(cleanTitle('x'.repeat(119) + '. y'), 'x'.repeat(119), 'no dot at the end after the cut')
 })
 
 test('characters refused in a file name', () => {

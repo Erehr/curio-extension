@@ -10,7 +10,7 @@ import { M } from '../lib/messages.js'
 import * as Rules from './rules.js'
 
 const $ = (id) => /** @type {any} */ (document.getElementById(id))
-const hosts = (text) => [...new Set(String(text).split(/[\s,]+/).map((h) => h.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean))]
+const hosts = (text) => [...new Set(String(text).split(/[\s,]+/).map((h) => h.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/:].*$/, '')).filter(Boolean))]
 
 /** Applies the selected theme mode (light, dark, system, or Curio's own theme). */
 async function syncTheme(mode, refresh = false) {

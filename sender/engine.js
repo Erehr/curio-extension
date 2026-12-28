@@ -13,8 +13,10 @@ import * as queue from '../lib/queue.js'
 import { S } from '../lib/strings.js'
 
 const C = /** @type {any} */ (globalThis).CurioCompanion
-// pages and error texts come back where a file was expected
+// pages and error texts come back where a file was expected, but for an address that names such a file
 const NOT_A_FILE = /^(text\/html|text\/plain|application\/json|application\/xhtml)/i
+const TEXT_TYPE = /^(text\/plain|application\/json)/i
+const TEXT_FILE = /^https?:[^?#]*\.(txt|md|json|csv|srt|vtt|log)([?#]|$)/i
 
 class TooLarge extends Error {
   constructor(size) {
@@ -283,7 +285,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
       if (!r.ok) return null
       if (r.redirected && r.url && !C.fetchable(r.url, d.pageUrl)) return null
       const type = r.headers.get('content-type') || ''
-      if (NOT_A_FILE.test(type)) return null
+      if (NOT_A_FILE.test(type) && !(TEXT_TYPE.test(type) && TEXT_FILE.test(url))) return null
       const length = Number(r.headers.get('content-length') || 0)
       if (length > MAX_UPLOAD) throw new TooLarge(length)
       const blob = await r.blob()

@@ -62,7 +62,8 @@
     if (v == null || typeof v === 'object') return ''
     let s = String(v)
     s = lines ? s.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '') : s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ')
-    return s.trim().slice(0, max).trim()
+    // a cut may leave half of an emoji, which Curio couldn't read
+    return s.trim().slice(0, max).replace(/\p{Surrogate}/gu, '').trim()
   }
 
   /** An http or https address resolved against the page, or ''. */

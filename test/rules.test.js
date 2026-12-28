@@ -7,6 +7,7 @@ const PIC = { kind: 'image', src: 'https://cdn.art.test/a/b/photo.JPG?x=1', page
 test('what a rule looks at', () => {
   assert.deepEqual(subject(PIC, 'www.art.test'), { site: 'www.art.test', page: PIC.pageUrl, title: 'Faces of 42', src: PIC.src, type: 'jpg', kind: 'image', width: 1200, height: 800 })
   assert.equal(subject({ kind: 'canvas' }, '').kind, 'image')
+  assert.equal(subject({ kind: 'image', src: 'https://pbs.twimg.com/media/A?format=PNG&name=small' }, '').type, 'png')
   assert.equal(subject({ kind: 'link', link: 'https://x.test/file.pdf' }, '').type, 'pdf')
 })
 
@@ -21,6 +22,9 @@ test('conditions', () => {
   assert.equal(check({ field: 'title', op: 'regex', value: '/faces of \\d+/' }, s), false)
   assert.equal(check({ field: 'title', op: 'notregex', value: '[' }, s), false, 'a broken expression matches nothing')
   assert.equal(check({ field: 'type', op: 'is', value: 'jpg' }, s), true)
+  assert.equal(check({ field: 'type', op: 'is', value: '.JPG' }, s), true)
+  assert.equal(check({ field: 'site', op: 'is', value: 'art.test:8080' }, s), true)
+  assert.equal(check({ field: 'src', op: 'regex', value: '/a/b' }, s), true, 'a path, not an expression with flags')
   assert.equal(check({ field: 'kind', op: 'is', value: 'video' }, s), false)
   assert.equal(check({ field: 'width', op: 'gte', value: '1200' }, s), true)
   assert.equal(check({ field: 'height', op: 'gt', value: 'tall' }, s), false)
