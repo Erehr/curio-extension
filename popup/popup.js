@@ -13,10 +13,11 @@ async function start() {
   store.applyTheme(document.documentElement, store.themeModeOf(s), await store.theme())
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
   const menu = $('menu')
-  const item = (ico, label, run, end = null) => {
+  const item = (ico, label, run, end = null, disabled = false) => {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'item'
+    b.disabled = disabled
     const text = document.createElement('span')
     text.className = 'label'
     text.textContent = label
@@ -62,9 +63,11 @@ async function start() {
     })
   }
   line()
-  item('link', S.menuPage, run('save-page'), kbd('save-page'))
-  item('crop', S.menuShotArea, run('capture-region'), kbd('capture-region'))
-  item('screenshot', S.menuShot, run('capture-visible'), kbd('capture-visible'))
+  // the browser's own pages can't be read, and tell no address
+  const closed = !!tab && !/^(https?|file):/i.test(tab.url || '')
+  item('link', S.menuPage, run('save-page'), kbd('save-page'), closed)
+  item('crop', S.menuShotArea, run('capture-region'), kbd('capture-region'), closed)
+  item('screenshot', S.menuShot, run('capture-visible'), kbd('capture-visible'), closed)
   line()
   const choice = (ico, label, options, value, change) => {
     const select = document.createElement('select')
@@ -101,10 +104,10 @@ async function start() {
 document.addEventListener('keydown', (e) => {
   if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || document.activeElement?.tagName === 'SELECT') return
   e.preventDefault()
-  const items = [...document.querySelectorAll('button.item, .item select')]
+  const items = [...document.querySelectorAll('button.item:enabled, .item select')]
   const i = items.indexOf(/** @type {Element} */ (document.activeElement))
-  const next = items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]
-  /** @type {HTMLElement} */ (next)?.focus()
+  const next = /** @type {HTMLElement} */ (items[e.key === 'ArrowDown' ? (i + 1) % items.length : (i > 0 ? i : items.length) - 1])
+  next?.focus()
 })
 
 start()

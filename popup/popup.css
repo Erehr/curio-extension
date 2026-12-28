@@ -21,6 +21,7 @@ body { margin: 0; width: 228px; padding: 4px; background: var(--surface); color:
 nav { display: flex; flex-direction: column; gap: 1px; }
 .item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: 0; border-radius: calc(5px * var(--r)); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .item:hover, .item:focus-visible { background: var(--hover); outline: none; }
+.item:disabled { opacity: .45; background: none; cursor: default; }
 .item .ico { flex: none; color: var(--text-muted); }
 .item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item .end { flex: none; color: var(--text-muted); }
