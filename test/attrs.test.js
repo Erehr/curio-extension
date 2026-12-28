@@ -52,14 +52,15 @@ test('hints are cut to size and addresses kept to http and https', () => {
 })
 
 test('private and loopback hosts', () => {
-  for (const h of ['localhost', 'localhost.', '127.0.0.1', '10.1.2.3', '192.168.0.4', '172.20.0.1', '169.254.1.1', '::1', 'fd00::1', 'printer.local', 'printer.local.', 'a.localhost', 'a.localhost.', 'svc.internal.']) assert.equal(C.isPrivateHost(h), true, h)
-  for (const h of ['example.com', 'example.com.', '8.8.8.8', '172.32.0.1', '2001:db8::1']) assert.equal(C.isPrivateHost(h), false, h)
+  for (const h of ['localhost', 'localhost.', '127.0.0.1', '10.1.2.3', '192.168.0.4', '172.20.0.1', '169.254.1.1', '::1', 'fd00::1', 'printer.local', 'printer.local.', 'a.localhost', 'a.localhost.', 'svc.internal.', 'nas', 'nas.lan', 'pi.home.arpa', '239.1.1.1', '2002:7f00:1::']) assert.equal(C.isPrivateHost(h), true, h)
+  for (const h of ['example.com', 'example.com.', '8.8.8.8', '172.32.0.1', '2606:4700::1111']) assert.equal(C.isPrivateHost(h), false, h)
 })
 
 test('same site by registrable domain', () => {
   assert.equal(C.sameSite('https://img.example.com/a', 'https://www.example.com/'), true)
   assert.equal(C.sameSite('https://a.example.co.uk/', 'https://b.example.co.uk/'), true)
   assert.equal(C.sameSite('https://other.co.uk/', 'https://example.co.uk/'), false)
+  assert.equal(C.sameSite('https://one.github.io/', 'https://two.github.io/'), false, 'a host shared by strangers')
   assert.equal(C.sameSite('https://cdn.test/', PAGE), false)
   assert.equal(C.sameSite('https://evil.com./', 'https://victim.com./secret'), false)
 })

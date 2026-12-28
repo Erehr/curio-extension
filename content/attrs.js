@@ -199,18 +199,24 @@
   C.isPrivateHost = function (host) {
     const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
     if (!h) return true
-    if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || h === '0.0.0.0') return true
+    if (/\.(localhost|local|localdomain|internal|intranet|lan|home|home\.arpa)$/.test(h)) return true
     const v4 = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
     if (v4) {
       const [a, b] = [Number(v4[1]), Number(v4[2])]
-      return a === 127 || a === 10 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127)
+      return a === 127 || a === 10 || a === 0 || a >= 224 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127)
     }
-    if (h.includes(':')) return h === '::1' || h === '::' || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith('::ffff:')
-    return false
+    if (h.includes(':')) {
+      // the internet's own are 2000::/3; Teredo (2001:0::) and 6to4 (2002::) in it can lead inside
+      const [first, second] = h.split(':').map((p) => parseInt(p || '0', 16))
+      return (first & 0xe000) !== 0x2000 || first === 0x2002 || (first === 0x2001 && !second)
+    }
+    // `nas`, `router`: only the own network knows a name without a dot
+    return !h.includes('.')
   }
 
-  const TWO_PART = /\.(co|com|net|org|gov|edu|ac|or|ne|go)\.[a-z]{2}$/
-  /** The site of a host, roughly its registrable domain: the last two labels, three under such as co.uk. */
+  // under these too every name is someone else's site
+  const TWO_PART = /\.((co|com|net|org|gov|edu|ac|or|ne|go)\.[a-z]{2}|(github|gitlab)\.io|(vercel|netlify|web)\.app|(herokuapp|firebaseapp|blogspot|myshopify)\.com|(pages|workers)\.dev)$/
+  /** The site of a host, roughly its registrable domain: the last two labels, three under such as co.uk and github.io. */
   C.siteOf = function (host) {
     const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
     if (!h || /^[\d.]+$/.test(h) || h.includes(':')) return h

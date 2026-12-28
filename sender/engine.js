@@ -212,12 +212,12 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
   }
 
   /** A screenshot cut to the marked area, a YouTube video's cover poster, or a page-declared thumbnail URL; the image's width over the page's width gives the device pixels per CSS pixel. A `small` one is the panel's preview, at most 480 pixels across. */
-  async function keepShot({ id, data, crop, small, youtube, url, sameSite }) {
+  async function keepShot({ id, data, crop, small, youtube, url, pageUrl, sameSite }) {
     let blob
     if (youtube) {
       for (const name of ['maxresdefault', 'hqdefault', 'mqdefault']) {
         try {
-          const r = await fetch(`https://i.ytimg.com/vi/${youtube}/${name}.jpg`, { signal: AbortSignal.timeout(4000) })
+          const r = await fetch(`https://i.ytimg.com/vi/${youtube}/${name}.jpg`, { credentials: 'omit', signal: AbortSignal.timeout(4000) })
           if (!r.ok) continue
           const b = await r.blob()
           const bmp = await createImageBitmap(b)
@@ -251,6 +251,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
         const y = Math.max(0, Math.round(crop.y * scale))
         const w = Math.min(bmp.width - x, Math.round(crop.w * scale))
         const h = Math.min(bmp.height - y, Math.round(crop.h * scale))
+      if (r.redirected && !C.fetchable(r.url, pageUrl)) throw new Error('Not fetched from there')
         if (w < 1 || h < 1) throw new Error('Nothing in the marked area')
         const k = small ? Math.min(1, 480 / Math.max(w, h)) : 1
         const canvas = new OffscreenCanvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)))
@@ -263,9 +264,10 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
     keepInMemory(id, blob)
   }
 
-  /** The browser's own fetch: with the browser's sign-ins, except for an address a page's attribute named on another site. */
-  async function fetchFile(url, d) {
-    const credentials = d.srcFromAttr && !C.sameSite(url, d.pageUrl) ? 'omit' : 'include'
+  /** The browser's own fetch: with the browser's sign-ins, except for an address a page's attribute named on another site, and for a private window or a container, whose sign-ins are others. */
+  async function fetchFile(url, rec) {
+    const d = rec.draft
+    const credentials = rec.incognito || rec.cookieStore || (d.srcFromAttr && !C.sameSite(url, d.pageUrl)) ? 'omit' : 'include'
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), 120000)
     try {
@@ -325,7 +327,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
     let tooLarge = null
     for (const url of d.candidates.filter((c) => /^(https?|data):/i.test(c))) {
       try {
-        const f = await fetchFile(url, d)
+        const f = await fetchFile(url, rec)
         if (f) return f
       } catch (e) {
         if (e instanceof TooLarge) tooLarge = e

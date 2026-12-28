@@ -310,7 +310,7 @@ async function command(name, tab) {
     const needsShot = base.kind === 'page' || base.kind === 'link'
     const fresh = needsShot ? await chrome.tabs.get(tab.id).catch(() => null) : null
     const targetUrl = base.src || pageUrl
-    const [customThumb, poster, ytTitle] = needsShot ? await Promise.all([base.thumbnail ? grabThumbnail(base.thumbnail, pageUrl) : Promise.resolve(null), grabYoutubePoster(targetUrl), base.type !== 'file' ? grabYoutubeTitle(targetUrl) : Promise.resolve(undefined)]) : [null, null, undefined]
+    const [customThumb, poster, ytTitle] = needsShot ? await Promise.all([base.thumbnail ? grabThumbnail(base.thumbnail, pageUrl, tab) : Promise.resolve(null), grabYoutubePoster(targetUrl), base.type !== 'file' ? grabYoutubeTitle(targetUrl) : Promise.resolve(undefined)]) : [null, null, undefined]
     const shot = needsShot ? customThumb || poster || (fresh?.active ? await grab(fresh, null, true) : null) : null
     const all = name === SAVE_PAGE_ALL ? await allOf() : undefined
     return start({ raw: base, tab, pageUrl, frameId: Number.isInteger(raw?.frameId) ? raw.frameId : 0, trigger: 'command', ask: !all, dest: all, shot: shot || undefined, ytTitle })
@@ -398,8 +398,11 @@ async function grab(fresh, crop, quiet = false) {
   return kept ? id : null
 }
 
+/** The cookie store of a Firefox container's tab, whose sign-ins are its own; undefined for any other tab. */
+const containerOf = (tab) => (tab?.cookieStoreId && !/^firefox-(default|private)$/.test(tab.cookieStoreId) ? tab.cookieStoreId : undefined)
+
 /** Fetches a page-declared thumbnail URL (`data-curio-thumbnail`) into the sender's shot store, or null if blocked or unreadable. */
-async function grabThumbnail(url, pageUrl) {
+async function grabThumbnail(url, pageUrl, tab) {
   const clean = C.httpUrl(url, undefined)
   if (!clean || !C.fetchable(clean, pageUrl)) return null
   const id = crypto.randomUUID()
@@ -409,7 +412,7 @@ async function grabThumbnail(url, pageUrl) {
     console.error(e)
     return null
   }
-  const kept = await Promise.race([sendToSender({ type: M.shot, id, url: clean, sameSite: C.sameSite(clean, pageUrl) }).catch(() => false), new Promise((r) => setTimeout(() => r(false), 5000))])
+  const kept = await Promise.race([sendToSender({ type: M.shot, id, url: clean, pageUrl, sameSite: C.sameSite(clean, pageUrl) && !tab?.incognito && !containerOf(tab) }).catch(() => false), new Promise((r) => setTimeout(() => r(false), 5000))])
   return kept ? id : null
 }
 
@@ -626,7 +629,7 @@ async function start({ raw, tab, pageUrl, frameUrl = null, frameId = 0, ask = fa
     draft.shot = shot
     if (title === undefined && isYtLink) title = await grabYoutubeTitle(draft.src)
   } else if (isLinkLike && (draft.thumbnail || isYtLink)) {
-    const [customThumb, poster, fetchedTitle] = await Promise.all([draft.thumbnail ? grabThumbnail(draft.thumbnail, pageUrl) : Promise.resolve(null), isYtLink ? grabYoutubePoster(draft.src) : Promise.resolve(null), isYtLink && title === undefined ? grabYoutubeTitle(draft.src) : Promise.resolve(title)])
+    const [customThumb, poster, fetchedTitle] = await Promise.all([draft.thumbnail ? grabThumbnail(draft.thumbnail, pageUrl, tab) : Promise.resolve(null), isYtLink ? grabYoutubePoster(draft.src) : Promise.resolve(null), isYtLink && title === undefined ? grabYoutubeTitle(draft.src) : Promise.resolve(title)])
     const picked = customThumb || poster
     if (picked) draft.shot = picked
     title = fetchedTitle
@@ -642,7 +645,7 @@ async function start({ raw, tab, pageUrl, frameUrl = null, frameId = 0, ask = fa
   const { list, open } = ruled ? { list: [], open: null } : await librariesNow()
   const r = ruled ? { dest: { ...dest, tags: [...new Set([...(dest.tags || []), ...ruled.tags])] }, from: 'zone', asked: null, rules: { ...ruled, ask: false } } : dst.resolve(draft, d, list, host, { rememberFolder: settings.rememberFolder, keepTags: settings.keepTags, open })
   if (r.rules.selectors.length && tab?.id != null && tab.id >= 0) draft.tags = C.tags(JSON.stringify([...draft.tags, ...(await tagsFrom(tab.id, frameId, r.rules.selectors))]))
-  const rec = { ...cap.make({ draft, dest: r.dest, trigger, tabId: tab?.id ?? null, frameId, asked: r.asked }), makeFolders: settings.makeFolders, from: r.from, ruleTags: r.rules.tags }
+  const rec = { ...cap.make({ draft, dest: r.dest, trigger, tabId: tab?.id ?? null, frameId, asked: r.asked }), makeFolders: settings.makeFolders, from: r.from, ruleTags: r.rules.tags, ...(tab?.incognito ? { incognito: true } : {}), ...(containerOf(tab) ? { cookieStore: containerOf(tab) } : {}) }
   await forgetOld()
   await store.putCapture(rec)
   if (ask || !r.dest || r.rules.ask) {
@@ -1015,12 +1018,10 @@ async function cookiesFor(msg) {
   const url = rec.urls?.[0] || d.src
   const same = C.sameSite(url, d.pageUrl)
   if (!/^https?:/i.test(url) || privateFor(s)(url) || (d.srcFromAttr && !same)) return {}
-  let storeId
-  if (rec.tabId != null) {
-    const [tab, stores] = await Promise.all([chrome.tabs.get(rec.tabId).catch(() => null), chrome.cookies.getAllCookieStores().catch(() => [])])
-    storeId = stores.find((s) => s.tabIds.includes(rec.tabId))?.id
-    if (tab?.incognito && !storeId) return {}
-  }
+  // a private window's or a container's own, also once its tab is gone
+  let storeId = rec.cookieStore
+  if (!storeId && rec.tabId != null) storeId = (await chrome.cookies.getAllCookieStores().catch(() => [])).find((s) => s.tabIds.includes(rec.tabId))?.id
+  if (rec.incognito && !storeId) return {}
   const base = storeId ? { url, storeId } : { url }
   const own = await chrome.cookies.getAll(base).catch(() => [])
   // those the address's site keeps for the page's site only (partitioned), which the page's own request sends too
@@ -1036,6 +1037,8 @@ async function cookiesFor(msg) {
     if (!same && (c.sameSite === 'strict' || (!isNav && c.sameSite === 'lax'))) continue
     if (!seen.has(c.name)) {
       seen.add(c.name)
+    // Curio refuses the whole save for one of these
+    if (/[\0-\x1f\x7f]/.test(c.name + c.value + c.path)) continue
       parts.push(`${c.name}=${c.value}`)
     }
     const domain = c.hostOnly ? String(c.domain || '').replace(/^\.+/, '') : String(c.domain || '').startsWith('.') ? c.domain : `.${c.domain || ''}`
