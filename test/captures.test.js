@@ -140,8 +140,9 @@ test('answers', () => {
   assert.equal(outcome(null).state, 'unknown')
 })
 
-test('fields the library doesn\'t define are dropped and named', () => {
+test('fields the library doesn\'t define or index are dropped and named', () => {
   assert.deepEqual(keepFields({ artist: 'X', mood: 'calm' }, [{ key: 'artist' }]), { kept: { artist: 'X' }, dropped: ['mood'] })
+  assert.deepEqual(keepFields({ artist: 'X', seed: 7 }, [{ key: 'artist', indexed: true }, { key: 'seed', indexed: false }]), { kept: { artist: 'X' }, dropped: ['seed'] })
   assert.deepEqual(mergeTags(['A', 'b'], ['a', 'C']), ['A', 'b', 'C'])
 })
 
