@@ -132,11 +132,15 @@ footer > button:not(.icon) { height: 28px; min-width: 72px; padding: 0 12px; fon
 .p-head { flex: none; display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--border); color: var(--text-faint); }
 .p-head input { flex: 1; min-width: 0; height: 100%; border: 0; padding: 0; background: transparent; font-size: 12.5px; }
 .libpick { position: relative; flex: none; display: flex; flex-direction: row; align-items: center; max-width: 46%; color: var(--text); }
-.libpick select { appearance: none; height: 26px; max-width: 100%; padding: 0 22px 0 20px; border: 0; border-radius: calc(6px * var(--r)); background: var(--surface-2); font-size: 12px; cursor: pointer; text-overflow: ellipsis; }
-.libpick select:hover { background: var(--hover); }
-.libpick .swatch { position: absolute; left: 7px; pointer-events: none; }
-.libpick .ico { position: absolute; right: 5px; pointer-events: none; color: var(--text-faint); }
-.swatch { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); }
+.libpick button { display: flex; align-items: center; gap: 6px; min-width: 0; height: 26px; padding: 0 6px 0 7px; border-radius: calc(6px * var(--r)); background: var(--surface-2); font-size: 12px; }
+.libpick button:hover, .libpick button[aria-expanded="true"] { background: var(--hover); }
+.libpick button .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.libpick button .ico:last-child { color: var(--text-faint); }
+.libpick .pop { top: calc(100% + 5px); right: 0; display: block; width: max-content; min-width: 100%; max-width: 280px; max-height: 320px; padding: 4px; overflow-y: auto; }
+.libpick .p-row { cursor: pointer; color: var(--text); }
+.libpick .p-row.off { opacity: .55; cursor: default; }
+.state.up { color: var(--success); }
+.state.away { color: var(--warning); }
 .col.right .banner { margin: 8px 10px 0; }
 .p-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 6px; position: relative; }
 .p-list hr { border: 0; border-top: 1px solid var(--border); margin: 3px 2px; }

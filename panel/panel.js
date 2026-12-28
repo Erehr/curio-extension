@@ -284,8 +284,8 @@ async function libraryChanged(initial = null, quiet = false) {
     switching = true
   }
   library = $('library').value || library
+  Libs.show($('library'))
   const lib = current()
-  $('libSwatch').style.background = lib?.color || ''
   const [d, s] = await Promise.all([store.dest(), store.settings()])
   if (gen !== generation) return
   const mem = library ? d.perLibrary[library] : null
@@ -1298,7 +1298,6 @@ async function drawDrops(fresh) {
   dropLib = Libs.firstChoice(libs, picked, d.last?.library || null, libsLive)
   const lib = dropLib
   Libs.render($('dropLibrary'), libs, lib)
-  $('dropSwatch').style.background = libs.find((l) => dst.libraryKey(l) === lib)?.color || ''
   let folders = (lib && (await store.lists(lib))?.folders) || []
   await iconsFor(folders)
   if (dropLib !== lib) return
@@ -1391,7 +1390,7 @@ function wire() {
   })
   drawPresets()
   $('folderSearchIcon').append(icon('search', 15))
-  $('library').after(icon('chevron-down', 13))
+  Libs.wire($('library'), toFilter)
   const drop = $('drop')
   document.addEventListener('dragover', (e) => {
     e.preventDefault()
@@ -1436,7 +1435,7 @@ function wire() {
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.defaultPrevented && !$('form').hidden) {
       const t = /** @type {HTMLElement | null} */ (e.target)
       // a new line in the notes; Ctrl+Enter sends from there as well
-      if (t?.closest('textarea, select, a, summary, #cancel, #options, #presetSave, #presetDelete, #pick, #useAsked, #fileExisting, #launchInline, .chip-x, .caret, button.chip')) return
+      if (t?.closest('textarea, select, a, summary, #cancel, #options, #presetSave, #presetDelete, #pick, #useAsked, #fileExisting, #launchInline, .libpick, .chip-x, .caret, button.chip')) return
       e.preventDefault()
       send()
     } else if (e.key === 'Escape' && !e.defaultPrevented) {
@@ -1520,7 +1519,7 @@ function wire() {
     quiet()
   })
   $('dropGlyph').append(icon('photo', 36))
-  $('dropLibrary').after(icon('chevron-down', 13))
+  Libs.wire($('dropLibrary'))
   $('dropLibrary').addEventListener('change', () => {
     dropLib = picked = $('dropLibrary').value
     drawDrops(true)
