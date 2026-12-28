@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { resolve, openLibrary, findLibrary, hostMatches, resolvePaths, folderPath, label, remember, rememberedFolders, presetOf } from '../lib/destinations.js'
+import { resolve, openLibrary, libraryKey, takesSaves, findLibrary, hostMatches, resolvePaths, folderPath, label, remember, rememberedFolders, presetOf } from '../lib/destinations.js'
 
 const LIBS = [
   { id: 'lib-a', name: 'Inspiration', state: 'window', default: true },
@@ -70,6 +70,9 @@ test('rules: a followed page\'s hint first, then the rules\' place, then the las
 test('with no place named, a save goes to the library open in Curio', () => {
   assert.equal(openLibrary(LIBS), 'lib-a')
   assert.equal(openLibrary([{ ...LIBS[0], state: 'closed' }, { ...LIBS[1], state: 'window' }]), null)
+  // one of another computer, while calls that name no library still go to this one's
+  assert.equal(openLibrary([{ ...LIBS[0], front: false }, { ...LIBS[1], front: true, computer: { id: 'c', name: 'NAS' } }]), libraryKey(LIBS[1]))
+  assert.equal(openLibrary([{ ...LIBS[0], front: false }]), null)
   const state = { ...DEST, perLibrary: { 'lib-b': { folders: [2], tags: [] } } }
   const to = (draft, d = state, opts = {}) => resolve(draft, d, LIBS, 'example.com', { rememberFolder: 'always', keepTags: true, open: 'lib-b', ...opts })
   const plain = to({ hints: {} })
@@ -135,4 +138,10 @@ test('folder memory respects never, per-site, and always modes without leaking a
   const siteMiss = resolve({ hints: {} }, s, LIBS, 'other.org', { rememberFolder: 'site', keepTags: true })
   assert.deepEqual(siteMiss.dest.folders, [])
   assert.deepEqual(siteMiss.dest.tags, ['art'])
+})
+
+test('a library that is away takes saves only on another computer, where they wait for it', () => {
+  assert.equal(takesSaves({ state: 'offline' }), false)
+  assert.equal(takesSaves({ state: 'offline', computer: { id: 'c', name: 'NAS' } }), true)
+  assert.equal(takesSaves({ state: 'closed' }), true)
 })

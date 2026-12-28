@@ -17,6 +17,8 @@ const C = /** @type {any} */ (globalThis).CurioCompanion
 const NOT_A_FILE = /^(text\/html|text\/plain|application\/json|application\/xhtml)/i
 const TEXT_TYPE = /^(text\/plain|application\/json)/i
 const TEXT_FILE = /^https?:[^?#]*\.(txt|md|json|csv|srt|vtt|log)([?#]|$)/i
+/** How often what waits for another computer is tried again. */
+const AWAY_MS = 30000
 
 class TooLarge extends Error {
   constructor(size) {
@@ -63,7 +65,7 @@ async function makePath(curio, library, path, folders) {
 export function createSender({ report: sendReport, getCookies, onIdle = undefined, onActivity = undefined }) {
   /** Captures waiting for bytes from their page, by id. @type {Map<string, { tabId: number | null, ok: (v: any) => void, no: (e: Error) => void }>} */
   const waiting = new Map()
-  /** Captures that wait for Curio to start, with their bytes, by id. @type {Map<string, { rec: any, conn: any, file: any }>} */
+  /** Captures that wait for Curio to start, or for the computer of their library, with their bytes, by id; `next` is when to try one again at the earliest. @type {Map<string, { rec: any, conn: any, file: any, next?: number }>} */
   const held = new Map()
   /** Captures taken out of `held` whose run hasn't settled; still Curio's to answer, never lost. */
   const resuming = new Set()
@@ -128,11 +130,12 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
   /** Keeps a capture until Curio answers, in the queue as well, so it outlasts this context. */
   async function hold(rec, conn, file, why, finish) {
     const shot = shotOf(rec, file)
+    const next = why === 'away' ? Date.now() + AWAY_MS : 0
     const size = file?.blob?.size || shot?.size || 0
     const kept = (await queue.size().catch(() => 0)) - ((await queue.get(rec.id).catch(() => null))?.size || 0)
     if (kept + size > MAX_HELD) return finish('failed', { message: S.heldFull })
     const stored = await store({ id: rec.id, rec, file, shot, size, at: Date.now(), why })
-    held.set(rec.id, { rec, conn: latestConn || conn, file, shot, why, stored })
+    held.set(rec.id, { rec, conn: latestConn || conn, file, shot, why, stored, next })
     onActivity?.()
     report(M.progress, rec.id, { state: 'waiting', why, unsaved: !stored })
     watch()
@@ -199,7 +202,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
           const next = async () => {
             for (const id of ids) {
               const h = held.get(id)
-              if (!h) continue
+              if (!h || h.next > Date.now()) continue
               held.delete(id)
               resuming.add(id)
               await track(run(h.rec, latestConn || h.conn, h).finally(() => resuming.delete(id)))
@@ -372,7 +375,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
 
   /**
    * Fetches the bytes Curio can't download while the page still has them, holds the capture when Curio isn't running, and otherwise sends it.
-   * @param {{ file: any, shot?: Blob | null } | null} got what an earlier run fetched before it was held
+   * @param {{ file: any, shot?: Blob | null, why?: string, stored?: boolean } | null} got what an earlier run fetched before it was held
    */
   async function run(rec, conn, got = null) {
     let file = got ? got.file : null
@@ -399,6 +402,8 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
       const busyNote = () => report(M.progress, rec.id, { opening: true })
       const library = rec.dest.library
       const extra = {}
+      // a computer that may be away is asked something small first, so nothing is said of a save that goes on waiting, and no large file goes halfway in vain
+      if (got?.why === 'away' || file?.blob.size > MAX_BYTES) await whileBusy(() => curio.tagGroup.list({ library }), { onBusy: busyNote })
       if (rec.dest.folderPaths?.length) {
         const folders = await whileBusy(() => curio.folder.list({ library }), { onBusy: busyNote })
         let { ids, missing } = resolvePaths(rec.dest.folderPaths, folders)
@@ -449,7 +454,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
         answer = await whileBusy(() => curio.call(op, params), { onBusy: busyNote })
       } catch (e) {
         // the call left and nothing came back: it may have been added, so it is sent again, and Curio answers the repeat with what the first did
-        if (e && e.code === 'network') return hold({ ...rec, called: true }, conn, file, 'unknown', finish)
+        if (e && (e.code === 'network' || e.code === 'unreachable')) return hold({ ...rec, called: true }, conn, file, e.code === 'network' ? 'unknown' : 'away', finish)
         return finish('failed', { message: e && e.message ? e.message : String(e), ...extra })
       }
       const o = outcome(answer, !!rec.called)
@@ -457,6 +462,13 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
       if (shot && !inlineThumb && o.ids?.length && !o.existing) await curio.item.setThumbnail({ library, ids: o.ids, data: await dataUrl(shot) }).catch((e) => console.error(e))
       await finish(o.state, { ...o, via: op, ...extra })
     } catch (e) {
+      if (e && e.code === 'unreachable') {
+        if (got?.why !== 'away' || !got.stored) return hold(rec, conn, file, 'away', finish)
+        // kept already, with its bytes
+        held.set(rec.id, { ...got, conn: latestConn || conn, next: Date.now() + AWAY_MS })
+        watch()
+        return
+      }
       await finish('failed', { message: e && e.message ? e.message : String(e) })
     }
   }
@@ -542,7 +554,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
     }
     if (msg.type === M.launch) {
       latestConn = msg.conn
-      for (const h of held.values()) h.conn = msg.conn
+      for (const h of held.values()) Object.assign(h, { conn: msg.conn, next: 0 })
       watch(msg.conn)
       return { handled: true }
     }

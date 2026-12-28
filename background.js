@@ -8,7 +8,7 @@ import * as dst from './lib/destinations.js'
 import * as Rules from './lib/rules.js'
 import { M, fromExtension } from './lib/messages.js'
 import { candidates as siteCandidates, refererFor } from './lib/sites.js'
-import { client } from './lib/connection.js'
+import { client, libraries } from './lib/connection.js'
 import { S } from './lib/strings.js'
 import * as queue from './lib/queue.js'
 import { createSender } from './sender/engine.js'
@@ -99,6 +99,13 @@ async function resumeQueue() {
   if (!entries.some((e) => e.why !== 'failed')) return keepAlive()
   await ensureSender()
   await sendToSender({ type: M.resume, conn: await store.conn() }).catch(() => {})
+}
+
+/** A file the panel left in the queue: whether it is there, for a frame may have a storage of its own. */
+async function takeKept(id) {
+  if (!(await queue.get(id).catch(() => null))) return false
+  resumeQueue()
+  return true
 }
 
 /** Options' Remove: out of the queue and the sender, and failed, so nothing waits for it. */
@@ -565,7 +572,7 @@ async function librariesNow() {
   try {
     const conn = await store.conn()
     if (!conn.token) return { list: cached?.list || [], open: null }
-    const list = await Promise.race([client(conn).library.list(), new Promise((_, no) => setTimeout(() => no(new Error('slow')), cached ? 1000 : 3000))])
+    const list = await Promise.race([libraries(client(conn)), new Promise((_, no) => setTimeout(() => no(new Error('slow')), cached ? 1000 : 3000))])
     await store.setLibraries(list)
     return { list, open: dst.openLibrary(list) }
   } catch {
@@ -715,6 +722,9 @@ async function forgetOld() {
   if (stale.length) await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: stale }).catch(() => {})
 }
 
+/** The library a capture goes to, as last listed. */
+const libraryOf = async (rec) => ((await store.libraries())?.list || []).find((l) => dst.libraryKey(l) === rec.dest.library)
+
 async function where(rec) {
   const libs = (await store.libraries())?.list || []
   const folders = (await store.lists(rec.dest.library))?.folders || []
@@ -791,7 +801,8 @@ function privateFor(s) {
 
 async function dispatch(rec) {
   const s = await store.settings()
-  rec = { ...rec, ...cap.routeOf(rec, { browser: s.browserDownload, isPrivate: privateFor(s) }) }
+  const elsewhere = !!(await libraryOf(rec))?.computer
+  rec = { ...rec, ...cap.routeOf(rec, { browser: s.browserDownload || (s.cookies && elsewhere), isPrivate: privateFor(s) }) }
   rec = rec.via === 'bytes' ? cap.advance(rec, 'fetching', { ruleId: await refererRule(rec) }) : cap.advance(rec, 'sending')
   await store.putCapture(rec)
   // a page's choice and a rule's place leave the last destination as it was, and a rule's tags don't stay with it
@@ -881,7 +892,10 @@ async function onProgress(msg) {
   if (msg.state === 'waiting' && (rec.shownWhy !== msg.why || !!rec.unsaved !== !!msg.unsaved)) {
     rec = { ...rec, shownWhy: msg.why, unsaved: !!msg.unsaved }
     await store.putCapture(rec)
-    await show(rec, 'warn', msg.unsaved ? S.offUnsaved : msg.why === 'unknown' ? S.retrying : S.off, { actions: [{ id: 'launch', label: S.openCurio }], keep: true })
+    if (msg.why === 'away') {
+      const computer = (await libraryOf(rec))?.computer?.name || S.otherComputer
+      await show(rec, 'warn', msg.unsaved ? S.awayUnsaved(computer) : S.away(computer), { keep: !!msg.unsaved })
+    } else await show(rec, 'warn', msg.unsaved ? S.offUnsaved : msg.why === 'unknown' ? S.retrying : S.off, { actions: [{ id: 'launch', label: S.openCurio }], keep: true })
   }
   if (msg.state === 'sending' && (rec.state === 'fetching' || rec.state === 'waiting')) {
     const resumed = rec.state === 'waiting'
@@ -891,9 +905,7 @@ async function onProgress(msg) {
   }
   if (typeof msg.percent === 'number') await show(rec, 'busy', S.uploading(await where(rec), msg.percent))
   if (msg.opening) {
-    const libs = (await store.libraries())?.list || []
-    const lib = libs.find((l) => dst.libraryKey(l) === rec.dest.library)
-    await show(rec, 'busy', S.opening(lib ? lib.name : rec.dest.library))
+    await show(rec, 'busy', S.opening((await libraryOf(rec))?.name || rec.dest.library))
   }
 }
 
@@ -1148,6 +1160,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       // the panel's Open Curio, which frames the launch page in itself
       // the side panel has no tab: its grant is for a frame without one, which no web page's frame is
       return answer(launch(sender.tab?.id ?? null).then(() => true))
+    case M.queueKept:
+      return answer(takeKept(String(msg.id)))
     case M.queueRemove:
       return answer(removeQueued(Array.isArray(msg.ids) ? msg.ids.map(String) : []).then(() => true))
     case M.queueChoose:

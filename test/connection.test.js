@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { state, whileBusy } from '../lib/connection.js'
+import { state, whileBusy, libraries } from '../lib/connection.js'
 
 function stub(handler) {
   return new Promise((ok) => {
@@ -55,4 +55,14 @@ test('a busy answer is tried again until it isn\'t, and only busy is', async () 
   assert.equal(n, 3)
   await assert.rejects(whileBusy(async () => { throw Object.assign(new Error('no'), { code: 'failed' }) }, { every: 5 }), /no/)
   await assert.rejects(whileBusy(async () => { throw Object.assign(new Error('still'), { code: 'busy' }) }, { every: 5, upTo: 20 }), /still/)
+})
+
+test('the libraries of other computers are asked for, unless Curio is too old to know them', async () => {
+  const old = Object.assign(new Error('unknown parameter'), { code: 'bad_request' })
+  const asked = []
+  const curio = (fails) => ({ library: { list: async (p) => (asked.push(p), p && fails ? Promise.reject(fails) : ['lib']) } })
+  assert.deepEqual(await libraries(curio(null)), ['lib'])
+  assert.deepEqual(await libraries(curio(old)), ['lib'])
+  assert.deepEqual(asked, [{ network: true }, { network: true }, undefined])
+  await assert.rejects(libraries(curio(Object.assign(new Error('off'), { code: 'network' }))), /off/)
 })

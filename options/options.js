@@ -61,7 +61,7 @@ async function connect() {
     $('disconnect').hidden = false
     connStatus(S.connected(st.info.version), 'ok')
     try {
-      await store.setLibraries(await connection.client(c).library.list())
+      await store.setLibraries(await connection.libraries(connection.client(c)))
     } catch {}
     Rules.reload()
   } else if (st.state === 'no-token') connStatus(S.noToken, 'error')
@@ -100,7 +100,7 @@ async function waiting() {
     const li = document.createElement('li')
     const what = document.createElement('span')
     const d = e.rec.draft || {}
-    what.textContent = `${d.title || d.pageTitle || d.src || e.id} · ${e.size ? mb(e.size) : 'address'}${e.why === 'unknown' ? ' · no answer' : e.why === 'failed' ? ` · ${S.failed(e.message)}` : ''}`
+    what.textContent = `${d.title || d.pageTitle || d.src || e.id} · ${e.size ? mb(e.size) : 'address'}${e.why === 'unknown' ? ' · no answer' : e.why === 'away' ? ' · waits for the other computer' : e.why === 'failed' ? ` · ${S.failed(e.message)}` : ''}`
     const del = document.createElement('button')
     del.type = 'button'
     del.textContent = 'Remove'

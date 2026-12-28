@@ -95,6 +95,7 @@ async function fetchFresh(library) {
 }
 const known = (library) => (library && lists[library]) || { folders: [], tags: [], tagGroups: [] }
 
+const named = (l) => (l.computer ? `${l.name} (${l.computer.name})` : l.name)
 const libName = (key) => libs.find((l) => libraryKey(l) === key)?.name || key
 
 function conditionText(c) {
@@ -233,7 +234,7 @@ function body(r) {
   thenHead.append(el('span', 'rule-block-title', 'Then'))
   const thenBody = el('div', 'rule-block-body')
   const grid = el('div', 'grid')
-  const libs2 = /** @type {[string, string][]} */ ([['', 'Default'], ...libs.map((l) => /** @type {[string, string]} */ ([libraryKey(l), l.name]))])
+  const libs2 = /** @type {[string, string][]} */ ([['', 'Default'], ...libs.map((l) => /** @type {[string, string]} */ ([libraryKey(l), named(l)]))])
   if (r.library && !libs.some((l) => libraryKey(l) === r.library)) libs2.push([r.library, r.library + ' (not listed)'])
   grid.append(el('label', '', 'Library'), select(libs2, r.library || '', (v) => {
     r.library = v || null

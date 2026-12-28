@@ -5,7 +5,8 @@ import * as connection from '../lib/connection.js'
 import * as dst from '../lib/destinations.js'
 import { M } from '../lib/messages.js'
 import { S } from '../lib/strings.js'
-import { MAX_BYTES, MAX_UPLOAD, FINAL, outcome } from '../lib/captures.js'
+import { MAX_BYTES, MAX_HELD, MAX_UPLOAD, FINAL, make, outcome } from '../lib/captures.js'
+import * as queue from '../lib/queue.js'
 import { newCode, pair, ping } from '../lib/pairing.js'
 import { cleanTitle, extOfUrl, nameOf } from '../lib/naming.js'
 import { guardName } from './nameField.js'
@@ -254,7 +255,7 @@ async function loadLibraries(wanted) {
   const cached = await store.libraries()
   if (cached && !libs.length) libs = cached.list
   try {
-    libs = await curio.library.list()
+    libs = await connection.libraries(curio)
     libsLive = true
     await store.setLibraries(libs)
   } catch (e) {
@@ -340,7 +341,8 @@ async function libraryChanged(initial = null, quiet = false) {
     if (gen !== generation) return
     draw()
   } catch (e) {
-    if (gen === generation) say(e.message, 'error')
+    // the folders shown are the last known ones, and what is saved to them waits
+    if (gen === generation) e.code === 'unreachable' && lib.computer ? say(S.savesWait(lib.computer.name)) : say(e.message, 'error')
   }
   if (gen === generation) updateSend()
 }
@@ -1011,7 +1013,7 @@ function take(dt) {
 
 function updateSend() {
   const lib = current()
-  $('send').disabled = !what || !lib || lib.state === 'offline' || !!sending || (!!what.file && what.file.size > fileLimit())
+  $('send').disabled = !what || !lib || !dst.takesSaves(lib) || !!sending || (!!what.file && what.file.size > fileLimit())
 }
 
 /** The item was in the library already: its details can be added to it, and Send keeps another copy. */
@@ -1102,6 +1104,18 @@ function dataUrl(file) {
   })
 }
 
+/** Leaves a file from the panel in the queue until the computer of its library is back; false when the browser or the sender didn't take it. */
+async function waitsFor(file, name, rec) {
+  try {
+    if ((await queue.size()) + file.size > MAX_HELD) return false
+    await queue.put({ id: rec.id, rec: { ...rec, via: 'bytes', urls: [] }, file: { blob: file, name }, size: file.size, at: Date.now(), why: 'away' })
+    return (await chrome.runtime.sendMessage({ type: M.queueKept, id: rec.id })) === true
+  } catch (e) {
+    console.error(e)
+    return false
+  }
+}
+
 async function send() {
   const lib = current()
   if (!what || !lib) return
@@ -1121,12 +1135,12 @@ async function send() {
     const name = $('name').value.trim()
     const notes = $('notes').value.trim()
     sending = 'file'
+    const ext = (file.name.match(/\.[^.]+$/) || [''])[0]
+    const fileName = name && name !== file.name.replace(/\.[^.]+$/, '') ? cleanTitle(name) + ext : file.name
+    const fields = Choices.filled(choices(), values)
     try {
-      const ext = (file.name.match(/\.[^.]+$/) || [''])[0]
-      const fileName = name && name !== file.name.replace(/\.[^.]+$/, '') ? cleanTitle(name) + ext : file.name
       const where = dst.label(dest, libs, lists.folders)
       const bytes = file.size <= MAX_BYTES ? { data: await dataUrl(file) } : { upload: await connection.whileBusy(async () => connection.upload(await store.conn(), file, fileName, (part) => status(S.uploading(where, Math.floor(part * 100))))) }
-      const fields = Choices.filled(choices(), values)
       const answer = await connection.whileBusy(() => curio.item.add.fromBytes({ library, folders: dest.folders, tags: dest.tags, ...(notes ? { annotation: notes } : {}), ...(source ? { sourceUrl: source } : {}), ...(rating ? { rating } : {}), ...(favorite ? { favorite: true } : {}), ...(explicit ? { explicit: true } : {}), ...(Object.keys(fields).length ? { fields } : {}), ...bytes, name: fileName }), { onBusy: () => status(S.opening(lib.name)) })
       const o = outcome(answer)
       await store.updateDest((d) => dst.remember(d, dest, dst.hostOf(source)))
@@ -1135,7 +1149,13 @@ async function send() {
       sending = null
       done()
     } catch (e) {
+      const draft = { kind: 'file', src: '', candidates: [], inPage: false, pageUrl: source || '', pageTitle: '', link: '', title: '', notes, tags: [], ...(rating ? { rating } : {}), favorite, explicit, fields, hints: {} }
+      const waits = e.code === 'unreachable' && (await waitsFor(file, fileName, make({ draft: /** @type {any} */ (draft), dest, trigger: 'panel' })))
       sending = null
+      if (waits) {
+        status(S.savesWait(lib.computer?.name || S.otherComputer), 'ok')
+        return done()
+      }
       status(e.code === 'network' ? S.off : e.message, 'error')
       $('launchInline').hidden = e.code !== 'network'
       updateSend()
@@ -1212,16 +1232,23 @@ function listen() {
     clearTimeout(timers[kind])
     timers[kind] = setTimeout(f, 300)
   }
+  const again = async () => {
+    const was = current()?.state
+    const list = await connection.libraries(curio).catch(() => null)
+    if (!list) return
+    libs = list
+    await store.setLibraries(libs)
+    Libs.render($('library'), libs, library)
+    if (!$('dropCard').hidden) Libs.render($('dropLibrary'), libs, dropLib)
+    updateSend()
+    // its computer is back, and has the folders as they are now
+    if (was === 'offline' && current()?.computer && current()?.state !== 'offline') await libraryChanged({ keep: true, tags })
+  }
+  // another computer may have answered between the list and the stream
+  if (libs.some((l) => l.computer)) setTimeout(() => subscription && later('libraries', again), 1500)
   subscription = curio.subscribe({ events: ['library.listChanged', 'library.opened', 'library.closed', 'folders.changed', 'tags.changed'] }, (e) => {
-    if (e.name.startsWith('library.')) {
-      later('libraries', async () => {
-        const list = await curio.library.list().catch(() => null)
-        if (!list) return
-        libs = list
-        await store.setLibraries(libs)
-        Libs.render($('library'), libs, library)
-      })
-    } else if (e.library && e.library === current()?.id) later('lists', () => !(sending && closes()) && libraryChanged({ keep: true, tags }, true))
+    if (e.name.startsWith('library.')) later('libraries', again)
+    else if (e.library && e.library === current()?.id) later('lists', () => !(sending && closes()) && libraryChanged({ keep: true, tags }, true))
   })
   idle()
 }
@@ -1244,7 +1271,7 @@ async function wake() {
   if (subscription) return idle()
   listen()
   try {
-    libs = await curio.library.list()
+    libs = await connection.libraries(curio)
     await store.setLibraries(libs)
     // with nothing in the form and no library chosen by hand, another one opened in Curio meanwhile is the one
     const next = what || picked ? library : Libs.firstChoice(libs, null, library)
@@ -1597,7 +1624,7 @@ async function dragCard(grant) {
   const conn = await store.conn()
   dropClient = conn.token ? connection.client(conn) : null
   // which library is open now, unless Curio is slow to say: later it would change under the pointer
-  const fresh = dropClient?.library.list().catch(() => null)
+  const fresh = dropClient && connection.libraries(dropClient).catch(() => null)
   const now = await Promise.race([fresh, new Promise((r) => setTimeout(r, 300))])
   if (now) {
     libs = now
