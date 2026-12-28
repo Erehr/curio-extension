@@ -48,9 +48,12 @@
       if (!found.el || !SHOWN.has(found.kind) || (!found.marked && !/^(img|video|canvas|svg)$/i.test(found.el.tagName))) return hide()
     }
     if (!found.el.isConnected) return hide()
+    // a small picture of a large file, such as an avatar, would be gone under the button
+    const box = found.el.getBoundingClientRect()
+    if (Math.min(box.width, box.height) < 3 * s.hoverSize) return hide()
     if (found.el === overRef?.deref()) return
     overRef = new WeakRef(found.el)
-    C.hoverButton.show(found.el.getBoundingClientRect(), s.hoverCorner, s.hoverSize, (ev) => {
+    C.hoverButton.show(box, s.hoverCorner, s.hoverSize, (ev) => {
       if (!ev.isTrusted) return
       C.draftFrom(found).then((draft) => draft && chrome.runtime.sendMessage({ type: 'page.save', draft, how: 'hover' }).catch(() => {}))
     })
@@ -70,6 +73,8 @@
     pending = { t, x: e.clientX, y: e.clientY }
     if (!raf) raf = requestAnimationFrame(check)
   }, { capture: true, passive: true })
+  // the pointer left the window
+  on('mouseout', (e) => !e.relatedTarget && hide(), { capture: true, passive: true })
   on('scroll', hide, { capture: true, passive: true })
   on('resize', hide, { passive: true })
 })(globalThis)

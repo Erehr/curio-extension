@@ -200,6 +200,8 @@
     const t = /** @type {Element | null} */ (e.composedPath()[0])
     const media = /** @type {HTMLMediaElement | null} */ (t?.closest?.('video, audio') || null)
     if (!media || media.hasAttribute('draggable') || media.closest('[draggable="true"]') || C.isPending(media, s.eagle)) return
+    // its controls are all of it, and a drag on them moves the playback
+    if (media.tagName === 'AUDIO' && media.controls) return
     // keep the bottom control strip usable for scrubbing when native controls are shown
     if (media.tagName === 'VIDEO' && media.controls) {
       const r = media.getBoundingClientRect()

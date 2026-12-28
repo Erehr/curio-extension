@@ -92,14 +92,26 @@
 
   const MEDIA = 'img, picture, video, audio, svg, canvas'
 
+  /** A property as the browser gives it: a form's fields named like one (<input name="attributes">) stand in for its own. */
+  const own = (name) => {
+    const get = [globalThis.Element, globalThis.Node].map((T) => T && Object.getOwnPropertyDescriptor(T.prototype, name)?.get).find(Boolean)
+    return (el) => (get && el instanceof Element ? get.call(el) : el[name])
+  }
+  const parentElement = own('parentElement')
+  const attributes = own('attributes')
+  const matches = (el, selector) => (globalThis.Element ? Element.prototype.matches.call(el, selector) : el.matches(selector))
+  /** A link's address; one inside an SVG gives an object for it. */
+  const hrefOf = (a) => (typeof a.href === 'string' ? a.href : C.httpUrl(a.href?.baseVal, document.baseURI))
+
   function parentOf(el) {
-    if (el.parentElement) return el.parentElement
+    const parent = parentElement(el)
+    if (parent) return parent
     const root = el.getRootNode && el.getRootNode()
     return root && root.host ? root.host : null
   }
 
   function closest(el, selector) {
-    for (let e = el; e; e = parentOf(e)) if (e.nodeType === 1 && e.matches(selector)) return e
+    for (let e = el; e; e = parentOf(e)) if (e.nodeType === 1 && matches(e, selector)) return e
     return null
   }
 
@@ -114,9 +126,14 @@
     return Math.max(r.width, nw) >= min && Math.max(r.height, nh) >= min
   }
 
+  /** An element's background picture: the first named, in its densest version (image-set), and one drawn into the page (data:) only without another. */
   const bgUrl = (el) => {
-    const m = getComputedStyle(el).backgroundImage.match(/url\(\s*(['"]?)(.*?)\1\s*\)/)
-    return m ? m[2] : ''
+    const css = getComputedStyle(el).backgroundImage
+    if (!css || css === 'none') return ''
+    const all = [...css.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)(?:\s+type\([^)]*\))?(?:\s+([\d.]+)(?:x|dppx))?/g)].map((m) => ({ url: m[2], x: Number(m[3]) || 0 })).filter((b) => b.url)
+    const files = all.filter((b) => !/^data:/i.test(b.url))
+    const list = files.length ? files : all
+    return (list[0]?.x ? list.reduce((a, b) => (b.x > a.x ? b : a)) : list[0])?.url || ''
   }
 
   function mediaAt(el, min) {
@@ -194,7 +211,7 @@
     if (el.matches(marked)) return { el, kind: el.matches(MEDIA) ? kindOf(el) : 'image', marked: true }
     if (el.matches(MEDIA)) return { el, kind: kindOf(el) }
     if (el.tagName === 'A' && /** @type {HTMLAnchorElement} */ (el).href) {
-      const href = /** @type {HTMLAnchorElement} */ (el).href
+      const href = hrefOf(el)
       const mk = C.directMediaKind(href)
       if (mk) return { el, kind: mk, fromLink: true }
       if (C.looksLikeFile(href)) return { el, kind: 'file', fromLink: true }
@@ -255,7 +272,7 @@
 
   function attrsOf(el) {
     const o = {}
-    for (const a of el.attributes) o[a.name.toLowerCase()] = a.value
+    for (const a of attributes(el)) o[a.name.toLowerCase()] = a.value
     return o
   }
 
@@ -308,7 +325,10 @@
       const img = /** @type {HTMLImageElement} */ (el)
       const list = C.parseSrcset(img.getAttribute('srcset'), document.baseURI)
       const pic = img.parentElement && img.parentElement.tagName === 'PICTURE' ? img.parentElement : null
-      if (pic) for (const s of pic.querySelectorAll('source[srcset]')) if (!s.getAttribute('media') || matchMedia(s.getAttribute('media')).matches) list.push(...C.parseSrcset(s.getAttribute('srcset'), document.baseURI))
+      // of those for a width of the window, which may show another cut, only the first that fits is the one shown
+      const sources = pic ? [...pic.querySelectorAll('source[srcset]')] : []
+      const fits = sources.find((s) => s.getAttribute('media') && matchMedia(s.getAttribute('media')).matches)
+      for (const s of sources) if (!s.getAttribute('media') || s === fits) list.push(...C.parseSrcset(s.getAttribute('srcset'), document.baseURI))
       const best = C.largest(list.filter((c) => c.w || c.x))
       const shown = img.currentSrc || img.src
       return { src: best && best.url !== shown ? best.url : shown, shown }
@@ -374,7 +394,7 @@
       src = shown = found.directUrl
     } else {
       if (el && kind !== 'link') ({ src, shown } = sourceOf(el, kind))
-      if (kind === 'link' && el) src = /** @type {HTMLAnchorElement} */ (el).href
+      if (kind === 'link' && el) src = hrefOf(el)
       if (kind === 'page') src = pageUrl
     }
     if (!el && info.srcUrl && info.mediaType) {
@@ -393,7 +413,8 @@
       kind = 'link'
       // a feed's own address holds many posts: the video's post goes, else the link it sits in, else the page
       const around = el?.closest?.('a[href]')
-      const inLink = around && /^https?:/i.test(around.href) && C.sameSite(around.href, pageUrl) && !C.looksLikeFile(around.href) ? around.href : ''
+      const to = around ? hrefOf(around) : ''
+      const inLink = /^https?:/i.test(to) && C.sameSite(to, pageUrl) && !C.looksLikeFile(to) ? to : ''
       src = site.post || inLink || pageUrl
     }
     if (found.marked && !h.src && kind !== 'svg' && kind !== 'canvas' && !src) kind = 'page'
@@ -401,7 +422,8 @@
     const candidates = inPage ? [] : [...new Set([src, shown].filter((u) => /^https?:/i.test(u)))]
     const anchor = el && kind !== 'link' ? el.closest && el.closest('a[href]') : null
     let link = h.link || site.post || ''
-    if (!link && anchor && /^https?:/i.test(anchor.href) && (C.sameSite(anchor.href, pageUrl) || !C.looksLikeFile(anchor.href))) link = anchor.href
+    const linked = anchor ? hrefOf(anchor) : ''
+    if (!link && /^https?:/i.test(linked) && (C.sameSite(linked, pageUrl) || !C.looksLikeFile(linked))) link = linked
     // in a frame, the worker puts the top page's address in its place
     if (!link && top) link = pageUrl
     const caption = el && el.closest && el.closest('figure')?.querySelector('figcaption')?.textContent
@@ -446,8 +468,8 @@
 
   /** Whether the page asked to wait: data-curio-pending (or eagle-src-loading) on the element or an ancestor. */
   C.isPending = function (el, eagle) {
-    const sel = '[data-curio-pending], [curio-pending]' + (eagle ? ', [eagle-src-loading]' : '')
-    for (let e = el; e; e = parentOf(e)) if (e.nodeType === 1 && e.matches(sel)) return true
+    const sel = '[data-curio-pending]:not([data-curio-pending="false"]), [curio-pending]:not([curio-pending="false"])' + (eagle ? ', [eagle-src-loading]:not([eagle-src-loading="false"])' : '')
+    for (let e = el; e; e = parentOf(e)) if (e.nodeType === 1 && matches(e, sel)) return true
     return false
   }
 

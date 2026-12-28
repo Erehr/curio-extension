@@ -10,7 +10,8 @@
   const CSS = `
 :host { all: initial; }
 .stack { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; pointer-events: none; }
-.toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; max-width: 360px; min-width: 220px; padding: 10px 12px; border-radius: var(--r, 8px); background: var(--surface, #fff); color: var(--text, #1e345d); border: 1px solid var(--border, #d5dee2); box-shadow: 0 6px 24px rgba(0,0,0,.18); font: 12.5px/1.4 var(--ui-font, system-ui, 'Segoe UI', sans-serif); }
+/* names of colors that pages use as well, whose values would come in otherwise */
+.toast { --surface: initial; --text: initial; --text-muted: initial; --border: initial; --button: initial; --button-hover: initial; --accent: initial; --success: initial; --danger: initial; --warning: initial; --r: initial; --ui-font: initial; pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; max-width: 360px; min-width: 220px; padding: 10px 12px; border-radius: var(--r, 8px); background: var(--surface, #fff); color: var(--text, #1e345d); border: 1px solid var(--border, #d5dee2); box-shadow: 0 6px 24px rgba(0,0,0,.18); font: 12.5px/1.4 var(--ui-font, system-ui, 'Segoe UI', sans-serif); }
 .dot { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--accent, #3b9160); }
 .busy .dot { animation: pulse 1s ease-in-out infinite alternate; }
 .ok .dot { background: var(--success, #24875d); }
@@ -34,7 +35,7 @@ dialog.frame::backdrop { background: rgba(0, 0, 0, .38); }
 dialog.frame.drop::backdrop { background: rgba(0, 0, 0, .18); }
 dialog.frame iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
 dialog.frame .catch { position: absolute; inset: 0; }
-.crop { position: fixed; inset: 0; z-index: 2147483647; cursor: crosshair; background: rgba(0,0,0,.28); }
+.crop { position: fixed; inset: 0; z-index: 2147483647; cursor: crosshair; touch-action: none; background: rgba(0,0,0,.28); }
 .crop.marking { background: transparent; }
 .crop .box { position: fixed; border: 1px solid #fff; outline: 1px dashed rgba(0,0,0,.6); box-shadow: 0 0 0 100vmax rgba(0,0,0,.28); }
 .crop .hint { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); padding: 6px 12px; border-radius: 7px; background: rgba(20,22,26,.86); color: #fff; font: 13px/1.3 system-ui, 'Segoe UI', sans-serif; pointer-events: none; }
@@ -133,23 +134,28 @@ dialog.frame .catch { position: absolute; inset: 0; }
       finish(null)
     }
     addEventListener('keydown', onKey, true)
-    o.addEventListener('mousedown', (e) => {
+    // past the window's edge the marking goes on, as far as the edge
+    const point = (e) => ({ x: Math.max(0, Math.min(innerWidth, e.clientX)), y: Math.max(0, Math.min(innerHeight, e.clientY)) })
+    o.addEventListener('mousedown', (e) => e.preventDefault())
+    o.addEventListener('pointerdown', (e) => {
       if (!e.isTrusted || e.button !== 0) return
-      e.preventDefault()
-      from = { x: e.clientX, y: e.clientY }
+      try { o.setPointerCapture(e.pointerId) } catch {}
+      from = point(e)
       o.classList.add('marking')
       hint.hidden = true
     })
-    o.addEventListener('mousemove', (e) => {
+    o.addEventListener('pointermove', (e) => {
       if (!from) return
-      rect = { x: Math.min(from.x, e.clientX), y: Math.min(from.y, e.clientY), w: Math.abs(e.clientX - from.x), h: Math.abs(e.clientY - from.y) }
+      const to = point(e)
+      rect = { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), w: Math.abs(to.x - from.x), h: Math.abs(to.y - from.y) }
       Object.assign(box.style, { left: rect.x + 'px', top: rect.y + 'px', width: rect.w + 'px', height: rect.h + 'px' })
       box.hidden = false
     })
-    o.addEventListener('mouseup', (e) => {
+    o.addEventListener('pointerup', (e) => {
       if (!from || !e.isTrusted) return
       finish(rect && rect.w >= 4 && rect.h >= 4 ? rect : null)
     })
+    o.addEventListener('pointercancel', () => finish(null))
     root.append(o)
     o.focus()
   }
@@ -345,6 +351,8 @@ dialog.frame .catch { position: absolute; inset: 0; }
       const doc = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg">${LOGO}</svg>`, 'image/svg+xml')
       for (const node of [...doc.documentElement.childNodes]) svg.append(document.importNode(node, true))
       b.append(svg)
+      // a page that closes its picture on a press beside it would take it away before the click
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) b.addEventListener(type, (e) => e.stopPropagation())
       b.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
