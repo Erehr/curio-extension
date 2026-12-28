@@ -63,6 +63,7 @@ async function connect() {
     try {
       await store.setLibraries(await connection.client(c).library.list())
     } catch {}
+    Rules.reload()
   } else if (st.state === 'no-token') connStatus(S.noToken, 'error')
   else if (st.state === 'refused') connStatus(st.message || S.refused, 'error')
   else connStatus(S.offMore, 'error')

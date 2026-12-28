@@ -143,7 +143,7 @@ footer > button:not(.icon) { height: 28px; min-width: 72px; padding: 0 12px; fon
 .p-row { position: relative; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 7px; border-radius: calc(5px * var(--r)); cursor: default; user-select: none; font-size: 12.5px; }
 .p-row.act { background: var(--hover); }
 #folders .p-row { touch-action: manipulation; -webkit-touch-callout: none; }
-@media (hover: hover) { #folders .p-row:hover { background: var(--hover); } }
+@media (hover: hover) { #folders .p-row:hover, .pop .p-row:hover { background: var(--hover); } }
 .p-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .p-row .parent { flex: none; color: var(--text-faint); font-size: 11.5px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .p-row .ficon { color: var(--text-muted); }
@@ -171,6 +171,7 @@ button.chip.on { background: var(--selection); color: var(--text); }
 .chip .chip-x { position: absolute; top: -5px; right: -5px; width: 14px; height: 14px; display: none; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 50%; background: var(--text-muted); color: var(--panel); cursor: pointer; }
 .chip .chip-x:hover { background: var(--text); }
 .chip:hover .chip-x, .chip:focus-within .chip-x { display: flex; }
+@media (hover: none) { .chip .chip-x { display: flex; } }
 .pop { position: absolute; z-index: 10; display: flex; flex-direction: column; background: var(--surface); border: 1px solid color-mix(in srgb, var(--text) 18%, var(--surface)); border-radius: calc(8px * var(--r)); box-shadow: 0 10px 28px rgba(0, 0, 0, .26); overflow: hidden; }
 .pop .p-body { flex: 1; min-height: 0; display: flex; }
 .p-side { width: 128px; flex: none; padding: 4px; border-right: 1px solid var(--border); overflow-y: auto; }

@@ -5,7 +5,8 @@ import * as R from '../lib/rules.js'
 import * as Folders from '../panel/folders.js'
 import * as Tags from '../panel/tags.js'
 import { folderPath, libraryKey } from '../lib/destinations.js'
-import { icon } from '../panel/icons.js'
+import { icon, iconsFor } from '../panel/icons.js'
+import { S } from '../lib/strings.js'
 
 /** @type {R.Rule[]} */
 let rules = []
@@ -13,6 +14,8 @@ let libs = /** @type {any[]} */ ([])
 const open = new Set()
 /** @type {Record<string, { folders: any[], tags: any[], tagGroups: any[] }>} */
 const lists = {}
+/** Libraries whose lists came from Curio since this page opened. */
+const fetched = new Set()
 let box = /** @type {HTMLElement} */ (document.body)
 /** @type {(library: string) => Promise<any> | null} */
 let fetchLists = () => null
@@ -75,13 +78,20 @@ async function listsOf(library) {
   if (!lists[library]) {
     const c = await store.lists(library)
     lists[library] = { folders: c?.folders || [], tags: c?.tags || [], tagGroups: c?.tagGroups || [] }
-    Promise.resolve(fetchLists(library)).then((got) => {
-      if (!got) return
-      lists[library] = got
-      if (!pop) draw()
-    }, () => {})
+  }
+  if (!fetched.has(library)) {
+    fetched.add(library)
+    fetchFresh(library).catch(() => fetched.delete(library))
   }
   return lists[library]
+}
+async function fetchFresh(library) {
+  const got = await fetchLists(library)
+  if (!got) throw new Error('No connection')
+  lists[library] = got
+  await iconsFor(got.folders)
+  if (pop) popPaint()
+  else draw()
 }
 const known = (library) => (library && lists[library]) || { folders: [], tags: [], tagGroups: [] }
 
@@ -115,6 +125,9 @@ function card(r, i) {
   const c = el('div', 'rule' + (r.enabled ? '' : ' off') + (open.has(r.id) ? ' open' : ''))
   c.dataset.id = r.id
   const head = el('div', 'rule-head')
+  head.tabIndex = 0
+  head.setAttribute('role', 'button')
+  head.setAttribute('aria-expanded', String(open.has(r.id)))
   const fill = () => {
     const chev = icon('chevron-right', 15)
     chev.classList.add('rule-chev')
@@ -145,6 +158,13 @@ function card(r, i) {
     if (open.has(r.id)) open.delete(r.id)
     else open.add(r.id)
     draw()
+  })
+  head.addEventListener('keydown', (e) => {
+    if (e.target !== head || (e.key !== 'Enter' && e.key !== ' ')) return
+    e.preventDefault()
+    head.click()
+    const again = /** @type {HTMLElement | null} */ (box.querySelector(`[data-id="${r.id}"] .rule-head`))
+    again?.focus()
   })
   c.append(head)
   if (open.has(r.id)) c.append(body(r))
@@ -288,10 +308,13 @@ function conditionLine(r, cond, k) {
 
 let pop = /** @type {HTMLElement | null} */ (null)
 let popClosed = () => {}
+/** Draws the open picker again. */
+let popPaint = () => {}
 function closePop() {
   if (!pop) return
   pop.remove()
   pop = null
+  popPaint = () => {}
   popClosed()
 }
 function popAt(anchor, width, height, onClose) {
@@ -334,14 +357,15 @@ function folderField(r) {
       return
     }
     const all = known(r.library).folders
-    const names = r.folders.map((id) => all.find((f) => f.id === id)).filter(Boolean)
+    // a folder deleted in Curio can still be taken out of the rule
+    const names = r.folders.map((id) => all.find((f) => f.id === id) || (fetched.has(r.library) && all.length ? { id, name: S.missingLibrary } : null)).filter(Boolean)
     if (!names.length) {
       field.append(el('span', 'faint', 'Choose folders'))
       return
     }
     for (const f of names) {
       const chip = el('span', 'chip', f.name)
-      chip.title = folderPath(all, f.id)
+      chip.title = folderPath(all, f.id) || f.name
       const x = el('button', 'chip-x')
       x.type = 'button'
       x.setAttribute('aria-label', `Remove ${f.name}`)
@@ -399,10 +423,7 @@ async function pickFolders(anchor, r, onChanged, bindPaint) {
       reveal: false,
       collapsed,
       empty: filter.value.trim() ? 'No match' : 'No folders',
-      onPoint: (i) => {
-        for (const x of list.querySelectorAll('.p-row')) x.classList.toggle('act', /** @type {HTMLElement} */ (x).dataset.i === String(i))
-      },
-      onToggle: (id) => {
+      onPick: ({ f: { id } }) => {
         r.folders = r.folders.includes(id) ? r.folders.filter((x) => x !== id) : [...r.folders, id]
         save()
         onChanged()
@@ -418,6 +439,7 @@ async function pickFolders(anchor, r, onChanged, bindPaint) {
     })
   }
   bindPaint(paint)
+  popPaint = paint
   filter.addEventListener('input', paint)
   p.append(head, list)
   paint()
@@ -489,12 +511,14 @@ function tagField(r) {
         onPoint: () => {},
       })
     }
+    popPaint = () => paint()
     paint()
   }
   tagbox.addEventListener('click', () => input.focus())
   input.addEventListener('focus', openPicker)
   input.addEventListener('input', openPicker)
   input.addEventListener('keydown', (e) => {
+    if (e.isComposing) return
     if (e.key === 'Enter' || (e.key === ',' && input.value.trim())) {
       e.preventDefault()
       add(input.value)
