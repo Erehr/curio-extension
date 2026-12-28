@@ -30,6 +30,9 @@
       of(el) {
         const owners = '[data-testid="quoteTweet"], div[role="link"], article'
         const owner = up(el, owners)
+        // the picture viewer lies over the page, outside the post its address names
+        const viewed = !owner && location.pathname.match(/^\/([^/]+)\/status\/\d+/)
+        if (viewed) return { post: location.origin + viewed[0], title: titled(viewed[1], '') }
         if (!owner) return {}
         const a = [...owner.querySelectorAll('a[href*="/status/"]')].find((x) => x.querySelector('time') && up(x, owners) === owner)
         const m = a && abs(a.getAttribute('href')).match(/^(https:\/\/[^/]+\/([^/]+)\/status\/\d+)/)
@@ -49,7 +52,7 @@
       },
     },
     {
-      hosts: ['pinterest.com', 'pinterest.co.uk', 'pinterest.ca', 'pinterest.de', 'pinterest.fr', 'pinterest.es', 'pinterest.it', 'pinterest.jp', 'pinterest.com.au', 'pinterest.com.mx'],
+      hosts: ['pinterest.com', 'pinterest.co.uk', 'pinterest.ca', 'pinterest.de', 'pinterest.fr', 'pinterest.es', 'pinterest.it', 'pinterest.jp', 'pinterest.com.au', 'pinterest.com.mx', 'pinterest.at', 'pinterest.ch', 'pinterest.cl', 'pinterest.co.kr', 'pinterest.dk', 'pinterest.ie', 'pinterest.nz', 'pinterest.ph', 'pinterest.pt', 'pinterest.se'],
       of(el) {
         const card = up(el, '[data-test-pin-id]')
         const a = up(el, 'a[href*="/pin/"]') || up(el, '[data-grid-item], [role="listitem"]')?.querySelector('a[href*="/pin/"]')

@@ -25,7 +25,7 @@ test('X pictures ask for the original size', () => {
   assert.deepEqual(candidates('https://pbs.twimg.com/media/GAbc123XYZ?format=png')[0], 'https://pbs.twimg.com/media/GAbc123XYZ?format=png&name=orig')
   assert.deepEqual(candidates('https://pbs.twimg.com/media/GAbc123XYZ.jpg:large')[0], 'https://pbs.twimg.com/media/GAbc123XYZ.jpg:orig')
   assert.deepEqual(candidates('https://pbs.twimg.com/media/GAbc123XYZ?format=jpg&name=orig'), ['https://pbs.twimg.com/media/GAbc123XYZ?format=jpg&name=orig'])
-  assert.deepEqual(candidates('https://pbs.twimg.com/profile_images/1/a_normal.jpg'), ['https://pbs.twimg.com/profile_images/1/a_normal.jpg'], 'only pictures of posts')
+  assert.equal(candidates('https://pbs.twimg.com/media/GAbc123XYZ?format=webp&name=small')[0], 'https://pbs.twimg.com/media/GAbc123XYZ?format=jpg&name=orig', 'the upload, not the WebP made of it')
 })
 
 test('Pinterest sizes give the original', () => {
@@ -47,6 +47,8 @@ test('Pinterest tries the original\'s other types, since a PNG pin has JPEG thum
 // each shown address and the larger ones tried before it, in order; the shown one always comes last
 const LARGER = [
   ['https://pbs.twimg.com/tweet_video_thumb/GAbc123.jpg', ['https://video.twimg.com/tweet_video/GAbc123.mp4']],
+  ['https://pbs.twimg.com/tweet_video_thumb/GAbc123?format=jpg&name=small', ['https://video.twimg.com/tweet_video/GAbc123.mp4']],
+  ['https://pbs.twimg.com/profile_images/1/a_normal.jpg', ['https://pbs.twimg.com/profile_images/1/a.jpg']],
   ['https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:z72i7/bafkrei@jpeg', ['https://cdn.bsky.app/img/feed_fullsize/plain/did:plc:z72i7/bafkrei@jpeg']],
   ['https://live.staticflickr.com/65535/55703512972_7486ab7b9e_w.jpg', ['https://live.staticflickr.com/65535/55703512972_7486ab7b9e_b.jpg']],
   ['https://live.staticflickr.com/65535/55702967577_c1367f8b70.jpg', ['https://live.staticflickr.com/65535/55702967577_c1367f8b70_b.jpg']],
@@ -58,6 +60,7 @@ const LARGER = [
   ['https://64.media.tumblr.com/abc/tumblr_n1x2y3_500.jpg', ['https://64.media.tumblr.com/abc/tumblr_n1x2y3_1280.jpg']],
   ['https://cdn.donmai.us/360x360/0c/b3/0cb39cc909e7665e882781435c0671fb.jpg', ['jpg', 'png', 'webp', 'gif'].map((e) => `https://cdn.donmai.us/original/0c/b3/0cb39cc909e7665e882781435c0671fb.${e}`)],
   ['https://img4.gelbooru.com/thumbnails/0c/b3/thumbnail_0cb39cc909e7665e882781435c0671fb.jpg', ['jpg', 'png', 'jpeg', 'gif', 'webp'].map((e) => `https://img4.gelbooru.com/images/0c/b3/0cb39cc909e7665e882781435c0671fb.${e}`)],
+  ['https://safebooru.org/samples/3941/sample_0cb39cc909e7665e882781435c0671fb.jpg', ['jpg', 'png', 'jpeg', 'gif', 'webp'].map((e) => `https://safebooru.org/images/3941/0cb39cc909e7665e882781435c0671fb.${e}`)],
   ['https://media.giphy.com/media/IZ6ArTxkxDzi4rV59a/200w.webp', ['https://media.giphy.com/media/IZ6ArTxkxDzi4rV59a/giphy.webp']],
   ['https://media.tenor.com/-6UmZQz6VdsAAAAM/name.gif', ['https://media.tenor.com/-6UmZQz6VdsAAAAC/name.gif']],
   ['https://miro.medium.com/v2/resize:fit:400/format:webp/1*xIJzUsAsEZjeRI9VvCM-8A.jpeg', ['https://miro.medium.com/v2/1*xIJzUsAsEZjeRI9VvCM-8A.jpeg']],
@@ -78,6 +81,7 @@ const LARGER = [
   ['https://res.cloudinary.com/demo/image/upload/c_fill,w_300/f_auto/v1571218039/sample.jpg', ['https://res.cloudinary.com/demo/image/upload/v1571218039/sample.jpg']],
   ['https://assets.imgix.net/hp/snowshoe.jpg?w=300&fit=crop', ['https://assets.imgix.net/hp/snowshoe.jpg']],
   ['https://i.imgur.com/AbCdEfGm.jpg', ['https://i.imgur.com/AbCdEfG.jpg']],
+  ['https://i.imgur.com/AbCdEfG_d.webp?maxwidth=760&fidelity=grand', ['https://i.imgur.com/AbCdEfG.jpg']],
   ['https://m.media-amazon.com/images/I/71aFt4OTOL._AC_SX300_SY300_.jpg', ['https://m.media-amazon.com/images/I/71aFt4OTOL.jpg']],
   ['https://ae01.alicdn.com/kf/S1a2b3.jpg_220x220q75.jpg_.avif', ['https://ae01.alicdn.com/kf/S1a2b3.jpg']],
   ['https://img10.360buyimg.com/n1/s200x200_jfs/t1/164806/19/5070/567736/6017d6d6Eab06ec9c/d8ca6e029f495447.jpg', ['https://img10.360buyimg.com/imgzone/jfs/t1/164806/19/5070/567736/6017d6d6Eab06ec9c/d8ca6e029f495447.jpg', 'https://img10.360buyimg.com/n0/jfs/t1/164806/19/5070/567736/6017d6d6Eab06ec9c/d8ca6e029f495447.jpg']],
@@ -87,6 +91,7 @@ const LARGER = [
   ['https://gd-hbimg.huaban.com/abc123def_fw236webp', ['https://gd-hbimg.huaban.com/abc123def']],
   ['https://sns-webpic-qc.xhscdn.com/202512151230/0a1b2c3d4e5f60718293a4b5c6d7e8f9/1040g2sg31abc!nd_dft_wlteh_webp_3', ['https://sns-img-bd.xhscdn.com/1040g2sg31abc', 'https://ci.xiaohongshu.com/1040g2sg31abc?imageView2/format/png']],
   ['https://sns-webpic-qc.xhscdn.com/202512151230/0a1b2c3d4e5f60718293a4b5c6d7e8f9/spectrum/1040g0k0abc!nd_dft_wlteh_webp_3', ['https://sns-img-bd.xhscdn.com/spectrum/1040g0k0abc', 'https://ci.xiaohongshu.com/spectrum/1040g0k0abc?imageView2/format/png']],
+  ['https://sns-img-bd.xhscdn.com/1040g2sg31abc!nd_dft', ['https://sns-img-bd.xhscdn.com/1040g2sg31abc', 'https://ci.xiaohongshu.com/1040g2sg31abc?imageView2/format/png']],
   ['https://cdn.midjourney.com/0f1e2d3c-aaaa-bbbb-cccc-1234567890ab/0_0_384_N.webp', ['https://cdn.midjourney.com/0f1e2d3c-aaaa-bbbb-cccc-1234567890ab/0_0.png', 'https://cdn.midjourney.com/0f1e2d3c-aaaa-bbbb-cccc-1234567890ab/0_0.webp']],
   ['https://pic.example.cn/a/b.jpg?imageMogr2/thumbnail/400x', ['https://pic.example.cn/a/b.jpg']],
   ['https://bucket.oss-cn-hangzhou.aliyuncs.com/a.jpg?x-oss-process=image/resize,w_300', ['https://bucket.oss-cn-hangzhou.aliyuncs.com/a.jpg']],
@@ -115,6 +120,7 @@ test('addresses already at their largest, or signed, are left as they are', () =
 
 test('Reddit previews give the picture on i.redd.it', () => {
   assert.deepEqual(candidates('https://preview.redd.it/abc123def.jpg?width=640&crop=smart&auto=webp&s=0f'), ['https://i.redd.it/abc123def.jpg', 'https://preview.redd.it/abc123def.jpg?width=640&crop=smart&auto=webp&s=0f'])
+  assert.equal(candidates('https://preview.redd.it/some-long-title-v0-abc123def.jpeg?width=640&s=0f')[0], 'https://i.redd.it/abc123def.jpeg', 'with the title of the post')
   assert.deepEqual(candidates('https://external-preview.redd.it/abc.jpg?s=1'), ['https://external-preview.redd.it/abc.jpg?s=1'], 'another site\'s picture stays')
 })
 

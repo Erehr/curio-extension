@@ -175,6 +175,8 @@ test('youtubeId extracts video ids from all supported YouTube URL shapes', () =>
   assert.equal(youtubeId('https://www.youtube.com/live/dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
   assert.equal(youtubeId('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
   assert.equal(youtubeId('https://www.youtube.com/@channel'), null)
+  assert.equal(youtubeId('https://x.test/?to=https://youtu.be/dQw4w9WgXcQ'), null, 'an address inside another site\'s')
+  assert.equal(youtubeId('https://notyoutube.com/watch?v=dQw4w9WgXcQ'), null)
   assert.equal(youtubeId('https://www.reddit.com/r/ProductDesk/'), null)
 })
 
