@@ -935,8 +935,8 @@ async function toastAction(msg, sender) {
   }
 }
 
-/** Gives the item a capture turned out to be the folders and tags asked for, and the details it has none of. */
-async function fileExisting(id) {
+/** Gives the item a capture turned out to be the folders and tags asked for, and the details it has none of. `form` is what the panel holds by now, whose folders count only in the library the item is in. */
+async function fileExisting(id, form = null) {
   let rec = await store.getCapture(id)
   if (!rec?.existing || !rec.ids?.length) throw new Error('That capture is gone')
   const { library, folders, tags, annotation, rating, favorite, explicit, fields } = cap.placeOf(rec)
@@ -944,6 +944,10 @@ async function fileExisting(id) {
   const curio = client(conn)
   const ids = rec.ids
   const [item] = await curio.item.getMany({ library, ids })
+  if (form?.dest) {
+    const { draft, dest } = edited(rec, form)
+    rec = { ...rec, draft, dest: dest.library === rec.dest.library ? dest : rec.dest }
+  }
   if (!item) throw new Error('That item is gone')
   const had = new Set(Object.entries(item.fields || {}).filter(([, v]) => v != null && v !== '').map(([k]) => k))
   const lacking = Object.entries(fields || {}).filter(([k, v]) => v != null && v !== '' && !had.has(k))
@@ -972,10 +976,8 @@ async function newFromPanel(msg) {
   return { id: rec.id }
 }
 
-/** The panel's Send: its destination and edits, then on as a quick save goes. */
-async function sendFromPanel(msg) {
-  let rec = await store.getCapture(String(msg.id))
-  if (!rec) throw new Error('That capture is gone')
+/** A capture's draft, destination and mode with what the panel changed. */
+function edited(rec, msg) {
   const e = msg.edits || {}
   // a field the panel cleared stays cleared, rather than taking the page's value again
   const fields = { ...(rec.draft.fields || {}) }
@@ -985,11 +987,17 @@ async function sendFromPanel(msg) {
   const explicit = typeof e.explicit === 'boolean' ? e.explicit : rec.draft.explicit
   const draft = { ...rec.draft, title: C.text(e.title ?? rec.draft.title, C.LIMITS.title), notes: C.text(e.notes ?? rec.draft.notes, C.LIMITS.notes, true), tags: C.tags(JSON.stringify(e.tags ?? rec.draft.tags)), rating, favorite, explicit, fields: C.fields(JSON.stringify(fields)) }
   const dest = { library: String(msg.dest.library), folders: (msg.dest.folders || []).filter((f) => Number.isInteger(f)), tags: C.tags(JSON.stringify(msg.dest.tags || [])) }
-  const mode = e.mode === 'link' || e.mode === 'file' ? e.mode : rec.mode
+  return { draft, dest, mode: e.mode === 'link' || e.mode === 'file' ? e.mode : rec.mode }
+}
+
+/** The panel's Send: its destination and edits, then on as a quick save goes. */
+async function sendFromPanel(msg) {
+  let rec = await store.getCapture(String(msg.id))
+  if (!rec) throw new Error('That capture is gone')
   // one already saved is saved again as a capture of its own
   // as asked for again: a file the library holds already is added anyway
   const base = rec.state === 'new' || rec.state === 'failed' ? rec : cap.copyOf(rec)
-  rec = { ...cap.again(base, { draft, dest, mode }), from: 'panel', asked: null }
+  rec = { ...cap.again(base, edited(rec, msg)), from: 'panel', asked: null }
   await store.putCapture(rec)
   await dispatch(rec)
   return { ok: true, id: rec.id }
@@ -1140,7 +1148,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     case M.queueChoose:
       return answer(chooseQueued(String(msg.id), sender.tab?.windowId ?? null).then(() => true))
     case M.captureFile:
-      return answer(fileExisting(String(msg.id)))
+      return answer(fileExisting(String(msg.id), msg))
     case M.captureGet:
       return answer(store.getCapture(String(msg.id)))
     case M.frameGrant:

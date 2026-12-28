@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { resolve, openLibrary, findLibrary, hostMatches, resolvePaths, folderPath, label, remember, rememberedFolders } from '../lib/destinations.js'
+import { resolve, openLibrary, findLibrary, hostMatches, resolvePaths, folderPath, label, remember, rememberedFolders, presetOf } from '../lib/destinations.js'
 
 const LIBS = [
   { id: 'lib-a', name: 'Inspiration', state: 'window', default: true },
@@ -88,6 +88,13 @@ test('with no place named, a save goes to the library open in Curio', () => {
 
 test('no destination yet: none, and the panel opens', () => {
   assert.equal(resolve({ hints: {} }, { ...DEST, last: null }, LIBS, 'x.test').dest, null)
+})
+
+test('the preset the panel holds: the one with the most tags of those that fit', () => {
+  const saved = [{ id: 'bare', library: 'lib-a', folders: [1], tags: [] }, { id: 'tagged', library: 'lib-a', folders: [1], tags: ['Sky', 'Blue'] }, { id: 'other', library: 'lib-b', folders: [1], tags: [] }]
+  assert.equal(presetOf(saved, 'lib-a', [1], ['sky', 'blue', 'web']).id, 'tagged')
+  assert.equal(presetOf(saved, 'lib-a', [1], ['sky']).id, 'bare')
+  assert.equal(presetOf(saved, 'lib-a', [1, 2], []), null)
 })
 
 test('folder paths from the top', () => {

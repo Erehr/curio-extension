@@ -7,10 +7,10 @@ export function suggestions(tags) {
   return [...tags].sort((a, b) => Number(b.starred) - Number(a.starred) || b.count - a.count || a.name.localeCompare(b.name)).map((t) => t.name)
 }
 
-/** Adds names from text (commas make several) to the list, case-insensitively once each. */
+/** Adds names to the list, case-insensitively once each: an array's as they are, a text's between its commas. */
 export function add(list, text) {
   const out = [...list]
-  for (const t of String(text).split(',').map((s) => s.trim()).filter(Boolean)) if (!out.some((x) => x.toLowerCase() === t.toLowerCase())) out.push(t.slice(0, 100))
+  for (const t of (Array.isArray(text) ? text : String(text).split(',')).map((s) => String(s).trim()).filter(Boolean)) if (!out.some((x) => x.toLowerCase() === t.toLowerCase())) out.push(t.slice(0, 100))
   return out
 }
 

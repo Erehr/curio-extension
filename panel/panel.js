@@ -279,6 +279,7 @@ async function libraryChanged(initial = null, quiet = false) {
   const say = (text, tone = '') => !quiet && status(text, tone)
   const gen = ++generation
   if (!initial?.keep) {
+    lostPreset = ''
     foldersFresh = false
     switching = true
   }
@@ -293,9 +294,8 @@ async function libraryChanged(initial = null, quiet = false) {
   const captureTags = what?.capture?.draft?.tags || []
   const ruleTags = what?.capture?.ruleTags || []
   if (quiet && initial?.tags != null) tags = [...initial.tags]
-  else if (initial?.tags != null) tags = Tags.add(captureTags, initial.tags.join(','))
-  else if (keepTags) tags = Tags.add(tags.length ? tags : mem?.tags || [], [...captureTags, ...ruleTags].join(','))
-  else tags = Tags.add(captureTags, ruleTags.join(','))
+  else if (initial?.tags != null) tags = Tags.add(captureTags, initial.tags)
+  else if (keepTags) tags = Tags.add(tags.length ? tags : mem?.tags || [], [...captureTags, ...ruleTags])
   recentTags = d.recentTags || []
   const cached = library ? await store.lists(library) : null
   if (gen !== generation) return
@@ -422,6 +422,7 @@ function foldKey(right) {
 /** A click chooses the folder, a second one sends there; with Ctrl, or since a finger was held, it adds the folder or takes it away. */
 function pickFolder(row, e) {
   if (holdDone) return
+  lostPreset = ''
   toFilter()
   if (row.f && (selection.held || e.ctrlKey || e.metaKey)) {
     lastPick = { key: '', at: 0 }
@@ -473,14 +474,13 @@ function toFilter() {
 
 // ---- presets: a library with folders and tags, saved under a name and chosen again in the footer ----
 
-const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x))
+/** The preset chosen though its library is gone: it can't be used, only deleted. */
+let lostPreset = ''
 
 /** The preset that is what the form holds now, if any. */
 async function presetNow() {
   const saved = (await store.dest()).saved || []
-  // the capture's own tags may come on top of a preset's
-  const have = tags.map((t) => t.toLowerCase())
-  return saved.find((x) => x.library === library && sameSet(x.folders, selection.folders) && x.tags.every((t) => have.includes(t.toLowerCase()))) || null
+  return saved.find((x) => x.id === lostPreset) || dst.presetOf(saved, library, selection.folders, tags)
 }
 
 async function drawPresets() {
@@ -500,8 +500,10 @@ async function markPreset() {
 
 async function usePreset(id) {
   const x = ((await store.dest()).saved || []).find((y) => y.id === id)
+  lostPreset = ''
   if (!x) return markPreset()
   if (!libs.some((l) => dst.libraryKey(l) === x.library)) {
+    lostPreset = x.id
     status(S.missingLibrary, 'error')
     return markPreset()
   }
@@ -533,6 +535,7 @@ async function savePreset() {
 async function deletePreset() {
   const now = await presetNow()
   if (!now) return
+  lostPreset = ''
   await store.setDest({ saved: ((await store.dest()).saved || []).filter((x) => x.id !== now.id) })
   await drawPresets()
 }
@@ -618,17 +621,25 @@ function folderKey(e) {
 }
 
 /** A new folder at the top of the library, chosen as soon as it exists. */
+let making = false
 async function newFolder(name) {
-  if (!name || !library || !foldersFresh) return
+  if (!name || !library || !foldersFresh || making) return
+  const lib = library
+  making = true
   try {
-    const r = await curio.folder.create({ library, name })
+    const r = await curio.folder.create({ library: lib, name })
+    const folders = await curio.folder.list({ library: lib })
+    // another library chosen meanwhile has folders of its own
+    if (library !== lib) return
     $('folderFilter').value = ''
-    lists.folders = await curio.folder.list({ library })
-    await store.setLists(library, lists)
+    lists.folders = folders
+    await store.setLists(lib, lists)
     selection.add(r.id)
     drawFolders()
   } catch (e) {
     status(e.message, 'error')
+  } finally {
+    making = false
   }
 }
 
@@ -733,6 +744,7 @@ function addTagFromInput() {
 }
 
 function tagKey(e) {
+  if (e.isComposing) return
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault()
     openTagPicker()
@@ -885,7 +897,7 @@ function setCapture(rec) {
   favorite = !!d.favorite
   explicit = !!d.explicit
   values = { ...(d.fields || {}) }
-  if (!keepTags) tags = Tags.add(d.tags || [], (rec.ruleTags || []).join(','))
+  if (!keepTags) tags = Tags.add(d.tags || [], rec.ruleTags || [])
   drawChoices()
   drawTags()
   // Links and pages default to a .url bookmark so the checkbox opts into Curio's downloaders; files and media default to downloading so it opts into a bookmark.
@@ -913,6 +925,7 @@ function setFile(file, url = '') {
   showForm()
   clearPreview()
   what = { file, url: /^https?:/i.test(url) ? url : '' }
+  askExisting(false)
   const preview = $('preview')
   preview.replaceChildren(glyph(file.type.startsWith('video/') ? 'video' : file.type.startsWith('audio/') ? 'audio' : 'file'))
   const kb = `${Math.max(1, Math.round(file.size / 1024))} KB`
@@ -981,7 +994,7 @@ async function setAddress(url) {
 /** Reads a file or web address synchronously from a DataTransfer before any await clears it. */
 function readTransfer(dt) {
   if (!dt) return { file: null, url: '' }
-  const uri = (dt.getData('text/uri-list') || '').split(/\r?\n/).find((l) => l && !l.startsWith('#')) || ''
+  const uri = (dt.getData('text/uri-list') || '').split(/\r?\n/).find((l) => /^(https?|data):/i.test(l)) || ''
   const text = (dt.getData('text/plain') || '').trim()
   const url = uri || (/^https?:\/\/\S+$/i.test(text) ? text : '')
   const file = (dt.files && dt.files[0]) || null
@@ -1009,21 +1022,35 @@ function askExisting(on) {
   $('send').textContent = on ? S.keepCopy : 'Send'
 }
 
+/** What the form holds, as the worker takes it. */
+function filled() {
+  addTagFromInput()
+  const intent = $('asLinkRow').dataset.intent
+  const mode = $('asLinkRow').hidden ? what.capture.mode : intent === 'download' ? ($('asLink').checked ? 'file' : 'link') : $('asLink').checked ? 'link' : 'file'
+  return {
+    dest: { library: /** @type {string} */ (library), folders: [...selection.folders], tags: [...tags] },
+    edits: { title: $('name').value.trim(), notes: $('notes').value.trim(), tags: [], rating, favorite, explicit, fields: Choices.patch(choices(), what.capture.draft.fields, values), mode },
+  }
+}
+
 async function fileExisting() {
-  const id = what?.capture?.id
-  if (!id) return
+  const rec = what?.capture
+  if (!rec) return
+  const form = filled()
   $('fileExisting').disabled = true
-  const r = await chrome.runtime.sendMessage({ type: M.captureFile, id }).catch((e) => ({ error: e.message }))
+  const r = await chrome.runtime.sendMessage({ type: M.captureFile, id: rec.id, ...form }).catch((e) => ({ error: e.message }))
   $('fileExisting').disabled = false
   if (r?.error) return status(r.error, 'error')
+  status(S.added(dst.label(form.dest.library === rec.dest?.library ? form.dest : rec.dest, libs, lists.folders)), 'ok')
+  if (what?.capture?.id !== rec.id) return
   askExisting(false)
-  status(S.added(dst.label(what.capture.dest, libs, lists.folders)), 'ok')
   done()
 }
 
 function reset() {
   askExisting(false)
   what = null
+  $('tagInput').value = ''
   $('folderFilter').value = ''
   selection.typed()
   clearPreview()
@@ -1086,19 +1113,19 @@ async function send() {
   addTagFromInput()
   closeTagPicker()
   const dest = { library: /** @type {string} */ (library), folders: [...selection.folders], tags: [...tags] }
-  const name = $('name').value.trim()
-  const notes = $('notes').value.trim()
   $('send').disabled = true
   status(S.sending(dst.label(dest, libs, lists.folders)))
   if (what.file) {
     const file = what.file
     const source = what.url
+    const name = $('name').value.trim()
+    const notes = $('notes').value.trim()
     sending = 'file'
     try {
       const ext = (file.name.match(/\.[^.]+$/) || [''])[0]
       const fileName = name && name !== file.name.replace(/\.[^.]+$/, '') ? cleanTitle(name) + ext : file.name
       const where = dst.label(dest, libs, lists.folders)
-      const bytes = file.size <= MAX_BYTES ? { data: await dataUrl(file) } : { upload: await connection.upload(await store.conn(), file, fileName, (part) => status(S.uploading(where, Math.floor(part * 100)))) }
+      const bytes = file.size <= MAX_BYTES ? { data: await dataUrl(file) } : { upload: await connection.whileBusy(async () => connection.upload(await store.conn(), file, fileName, (part) => status(S.uploading(where, Math.floor(part * 100))))) }
       const fields = Choices.filled(choices(), values)
       const answer = await connection.whileBusy(() => curio.item.add.fromBytes({ library, folders: dest.folders, tags: dest.tags, ...(notes ? { annotation: notes } : {}), ...(source ? { sourceUrl: source } : {}), ...(rating ? { rating } : {}), ...(favorite ? { favorite: true } : {}), ...(explicit ? { explicit: true } : {}), ...(Object.keys(fields).length ? { fields } : {}), ...bytes, name: fileName }), { onBusy: () => status(S.opening(lib.name)) })
       const o = outcome(answer)
@@ -1116,9 +1143,7 @@ async function send() {
     return
   }
   sending = what.capture.id
-  const intent = $('asLinkRow').dataset.intent
-  const mode = $('asLinkRow').hidden ? what.capture.mode : intent === 'download' ? ($('asLink').checked ? 'file' : 'link') : $('asLink').checked ? 'link' : 'file'
-  const r = await chrome.runtime.sendMessage({ type: M.captureSend, id: sending, dest, edits: { title: name, notes, tags: [], rating, favorite, explicit, fields: Choices.patch(choices(), what.capture.draft.fields, values), mode } })
+  const r = await chrome.runtime.sendMessage({ type: M.captureSend, id: sending, ...filled() })
   if (r?.error) {
     sending = null
     status(r.error, 'error')
@@ -1182,19 +1207,21 @@ async function takeWant(w) {
 // events while the panel is open; the stream closes with it, since a stream keeps a background library's process alive
 function listen() {
   if (subscription || !curio) return
-  let timer = null
-  const later = (f) => {
-    clearTimeout(timer)
-    timer = setTimeout(f, 300)
+  /** @type {Record<string, any>} */ const timers = {}
+  const later = (kind, f) => {
+    clearTimeout(timers[kind])
+    timers[kind] = setTimeout(f, 300)
   }
   subscription = curio.subscribe({ events: ['library.listChanged', 'library.opened', 'library.closed', 'folders.changed', 'tags.changed'] }, (e) => {
     if (e.name.startsWith('library.')) {
-      later(async () => {
-        libs = await curio.library.list()
+      later('libraries', async () => {
+        const list = await curio.library.list().catch(() => null)
+        if (!list) return
+        libs = list
         await store.setLibraries(libs)
         Libs.render($('library'), libs, library)
       })
-    } else if (e.library && e.library === current()?.id) later(() => !(sending && closes()) && libraryChanged({ keep: true, tags }, true))
+    } else if (e.library && e.library === current()?.id) later('lists', () => !(sending && closes()) && libraryChanged({ keep: true, tags }, true))
   })
   idle()
 }
@@ -1335,6 +1362,18 @@ async function dropBetween(e) {
   await send()
 }
 
+/** Vivaldi hides a closed side panel without unloading it, so it empties for the next time. With something in the form only while the browser is in use: a minimized or covered window hides the panel too. */
+async function blank() {
+  if (what && !(await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null))?.focused) return
+  if (!document.hidden || sending) return
+  reset()
+  selection.set([])
+  picked = null
+  drawFolders()
+  status('')
+  showDrops()
+}
+
 function wire() {
   addEventListener('pagehide', clearPreview)
   $('options').append(icon('settings', 16))
@@ -1437,7 +1476,6 @@ function wire() {
     drawTagPicker(false, true)
   })
   $('tagInput').addEventListener('keydown', tagKey)
-  $('tagInput').addEventListener('change', addTagFromInput)
   $('keepTags').addEventListener('click', () => {
     keepTags = !keepTags
     store.setSettings({ keepTags })
@@ -1471,15 +1509,7 @@ function wire() {
     if (document.hidden) {
       reportSideState(false)
       quiet()
-      // Vivaldi hides the side panel without unloading it; reset so reopening starts blank
-      if (side && !sending) {
-        reset()
-        selection.set([])
-        picked = null
-        drawFolders()
-        status('')
-        showDrops()
-      }
+      if (side) blank()
     } else {
       reportSideState(true)
       wake()
