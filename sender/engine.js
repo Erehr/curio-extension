@@ -79,6 +79,8 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
   /** Until when a launch was asked for: checked every 500 ms until then, every 3 s otherwise. */
   let launchUntil = 0
   let watching = false
+  /** Ends the pause between two looks at once. @type {(() => void) | null} */
+  let look = null
 
   const track = (p) => {
     busy++
@@ -175,29 +177,41 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
       latestConn = conn
       launchUntil = Date.now() + 30000
     }
-    if (watching) return
+    if (watching) return look?.()
     watching = true
+    let pause = 3000
     onActivity?.()
     try {
       while (held.size || Date.now() < launchUntil) {
-        await new Promise((r) => setTimeout(r, Date.now() < launchUntil ? 500 : 3000))
+        await new Promise((r) => {
+          look = () => r(undefined)
+          setTimeout(r, Date.now() < launchUntil ? 500 : pause)
+        })
+        pause = 3000
         const c = latestConn || held.values().next().value?.conn || conn
         if (!c) break
         await storeAgain()
         const st = await state(c, 1500)
         if (st.state === 'up') {
           launchUntil = 0
-          // each is taken out before it is sent, so a second look never sends it twice
-          for (const [id, h] of [...held]) {
-            held.delete(id)
-            resuming.add(id)
-            track(run(h.rec, latestConn || h.conn, h).finally(() => resuming.delete(id)))
+          // three at a time, as each has its bytes in memory; taken out before it is sent, so another look never sends it twice
+          const ids = [...held.keys()].values()
+          const next = async () => {
+            for (const id of ids) {
+              const h = held.get(id)
+              if (!h) continue
+              held.delete(id)
+              resuming.add(id)
+              await track(run(h.rec, latestConn || h.conn, h).finally(() => resuming.delete(id)))
+            }
           }
+          await Promise.all([next(), next(), next()])
           continue
         }
         if (st.state !== 'off') {
-          // refused or missing token: keep queued captures intact until the user re-pairs
+          // refused or missing token: keep queued captures intact until the user re-pairs, which looks again at once
           launchUntil = 0
+          pause = 30000
           continue
         }
         if (launchUntil && Date.now() >= launchUntil) {
@@ -207,6 +221,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
       }
     } finally {
       watching = false
+      look = null
       onActivity?.()
     }
   }
@@ -236,6 +251,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
     } else if (url) {
       const r = await fetch(url, { credentials: sameSite ? 'include' : 'omit', signal: AbortSignal.timeout(5000) })
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      if (r.redirected && !C.fetchable(r.url, pageUrl)) throw new Error('Not fetched from there')
       const b = await r.blob()
       const bmp = await createImageBitmap(b)
       bmp.close()
@@ -251,7 +267,6 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
         const y = Math.max(0, Math.round(crop.y * scale))
         const w = Math.min(bmp.width - x, Math.round(crop.w * scale))
         const h = Math.min(bmp.height - y, Math.round(crop.h * scale))
-      if (r.redirected && !C.fetchable(r.url, pageUrl)) throw new Error('Not fetched from there')
         if (w < 1 || h < 1) throw new Error('Nothing in the marked area')
         const k = small ? Math.min(1, 480 / Math.max(w, h)) : 1
         const canvas = new OffscreenCanvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)))
@@ -411,7 +426,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
           if (percent >= last + 5) report(M.progress, rec.id, { percent: (last = percent) })
         }
         try {
-          sent = { upload: await upload(conn, file.blob, file.name, progress), name: file.name }
+          sent = { upload: await whileBusy(() => upload(conn, file.blob, file.name, progress), { onBusy: busyNote }), name: file.name }
         } catch (e) {
           // nothing was added when an upload breaks off
           return finish('failed', { message: e && e.message ? e.message : String(e), ...extra })
@@ -439,7 +454,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
       }
       const o = outcome(answer, !!rec.called)
       // Fallback for older Curio builds that don't accept `thumbnail` on add calls yet.
-      if (shot && !inlineThumb && o.ids?.length) await curio.item.setThumbnail({ library, ids: o.ids, data: await dataUrl(shot) }).catch((e) => console.error(e))
+      if (shot && !inlineThumb && o.ids?.length && !o.existing) await curio.item.setThumbnail({ library, ids: o.ids, data: await dataUrl(shot) }).catch((e) => console.error(e))
       await finish(o.state, { ...o, via: op, ...extra })
     } catch (e) {
       await finish('failed', { message: e && e.message ? e.message : String(e) })
@@ -517,7 +532,7 @@ export function createSender({ report: sendReport, getCookies, onIdle = undefine
     if (msg.type === M.connChanged && msg.conn) {
       latestConn = msg.conn
       for (const h of held.values()) h.conn = msg.conn
-      if (held.size) watch(msg.conn)
+      if (held.size) watch()
       return { handled: true }
     }
     if (msg.type === M.queueDrop) {

@@ -32,6 +32,13 @@ test('the connection\'s states, from one call to app.info', async () => {
     curio.close()
     other.close()
   }
+  let asked = 0
+  const busy = await stub((req, res) => {
+    res.statusCode = ++asked < 2 ? 503 : 200
+    res.end(JSON.stringify(asked < 2 ? { error: { code: 'busy', message: 'busy' } } : { name: 'Curio', version: '1.6.0' }))
+  })
+  assert.equal((await state({ port: port(busy), token: 'good' })).state, 'up', 'a busy Curio is running')
+  busy.close()
   const closed = await stub(() => {})
   const p = port(closed)
   closed.close()
