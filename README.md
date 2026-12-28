@@ -1,7 +1,7 @@
 <div align="center">
   <img src=".github/logo.svg" alt="Curio logo" width="76" height="76" />
   <h1>Send to Curio</h1>
-  <p><strong>Browser extension for Chrome, Edge, Chromium, and Firefox.</strong><br />Save pictures, video, audio, files, web links, and screenshots straight into any Curio library — open, background, or queued offline.</p>
+  <p><strong>Browser extension for Chrome, Edge, Chromium, and Firefox.</strong><br />Save pictures, video, audio, files, web links, and screenshots straight into any Curio library, on this device or on another computer, also while Curio is closed.</p>
 
   <p>
     <img src="https://img.shields.io/badge/license-GPL--3.0-3B9160?style=flat-square" alt="License: GNU GPL v3" />
@@ -27,9 +27,9 @@
 
 ## Privacy and Local-First Design
 
-- **Local loopback only**: *Send to Curio* talks exclusively to [**Curio**](https://github.com/Erehr/curio) running on `127.0.0.1` through Curio's [local HTTP API](https://erehr.github.io/curio/api/) — no external servers, no accounts, and no telemetry.
+- **Local loopback only**: *Send to Curio* talks exclusively to [**Curio**](https://github.com/Erehr/curio) running on `127.0.0.1` through Curio's [local HTTP API](https://erehr.github.io/curio/api/), with no external servers, accounts, or telemetry. Saves for a library of another computer are passed on by Curio over its own encrypted connection.
 - **Origin-pinned pairing**: Connecting generates an API token pinned specifically to this extension's origin, visible and revocable at any time under Curio's **Settings › API**.
-- **Opt-in authenticated downloads**: Site cookies are disabled by default. When *Send the site's cookies with a download* is enabled, cookies for that exact host are passed in the single download call and never persisted by the extension or Curio.
+- **Opt-in authenticated downloads**: Site cookies are disabled by default. When *Send the site's cookies with a download* is enabled, cookies for that exact host are passed in the single download call and never persisted by the extension or Curio. For a library of another computer, that computer downloads with them. Private windows and Firefox containers use their own sign-ins or none.
 - **Strict page isolation**: Content scripts cannot call Curio directly; real user gestures (`isTrusted`) are verified before acting, and web pages cannot force fetches against local or LAN addresses.
 
 ---
@@ -40,7 +40,7 @@
 | Method | Behavior |
 |---|---|
 | **Right-click › Save to Curio** | Opens the save panel for the clicked image, video, audio, link, or page with library, folders, tags, name, notes, rating, custom choice fields, and *Save as link* / *Save with downloader*. |
-| **Alt+Click** | Instant quick-save of the image, video, audio, or link under the pointer without triggering the page's click handler. |
+| **Alt+Click** | Instant quick-save of the image, video, audio, or link under the pointer without triggering the page's click handler. Holding `Alt` outlines what a click would save. |
 | **Drag card** | Pull any image or link to reveal a floating drop card with the library selector and folder tree — drop on a folder to save immediately, or drop on the top zone to open the full edit panel. Respects elements the page marks `draggable="true"`. |
 | **Hover button** | Optional *Button* mode places a corner save button over images and videos on hover. |
 | **Toolbar menu** | Open an empty panel (paste, drop, or pick files), *Save page as link*, *Screenshot area*, *Screenshot visible tab*, switch *Mode* (*Drag* / *Button* / *None*), and open Options. |
@@ -54,10 +54,12 @@
 
 ### Save Panel & Browser Side Panel
 - **Floating card or persistent Side panel**: Opens as a 640 × 640 dialog beside the pointer (or in a popup window on restricted browser pages), or docks permanently in the browser's **Side panel** with optional *Folders between saves* drag-drop mode.
-- **Fast filing**: Filter folders with keyboard navigation, create new folders inline (with `organize`), pick from recent folders, save reusable **Presets** (library + folders + tags), use Curio's **Tag picker** (*Starred*, *Recently*, *Recommended* from page title), edit the library's custom choice fields, and optionally sync Curio's live window theme.
+- **Libraries of this device and others**: The library list has the libraries of other computers that are added in Curio, with green icons for those that can be used and orange ones for missing ones. Saves start at the library open in Curio, unless a site rule names another.
+- **Fast filing**: The panel opens with the cursor in the folder filter and its first match chosen, so typing and `Enter` are enough. A double-click on a folder sends there, and `Ctrl+Click` or a held finger chooses several. Further options: create new folders inline (with `organize`), pick from recent folders, save reusable **Presets** (library + folders + tags), use Curio's **Tag picker** (*Starred*, *Recently*, *Recommended* from page title), edit the library's custom choice fields, and optionally sync Curio's live window theme.
 
 ### Offline Queue & Background Launch
 - **Works when Curio is closed**: Captures made while Curio isn't running are persisted in the extension's IndexedDB queue (up to 500 MB, surviving browser restarts and updates) and flushed automatically once Curio starts. When the browser can't store one, the note says so, since closing the browser would lose it.
+- **Works when another computer is off**: Its last known folders are shown, and saves wait until it is back.
 - **Nothing lost on a failure**: A screenshot or other picture only the browser has is kept when Curio can't add it. Send it again from the panel, or later from the queue in **Options**.
 - **One-click background launch**: Clicking **Open Curio** triggers `curio://open?background=1` to launch Curio quietly in the tray and drain the queue. Every add uses an idempotent `requestId` so retries never create duplicates.
 
@@ -99,6 +101,17 @@
 | *(unbound)* | Quick-save page as link to **All** in the last library |
 
 Customize shortcuts via **Options › Shortcuts › Change** (opens the browser's extension shortcuts page).
+
+### In the save panel
+
+| Key | Action |
+|---|---|
+| Arrow keys | Go through the folders, open and close them |
+| `Enter` | Send to the chosen folder |
+| `Page Up`, `Page Down` | Previous or next library |
+| `Alt+T` | Tags |
+| `Alt+0` to `Alt+5` | Rating |
+| `Ctrl+Enter` | Send from **Notes**, where `Enter` starts a new line |
 
 ---
 
@@ -212,8 +225,8 @@ The tag release workflow (`.github/workflows/release.yml`) always builds and att
 
 ## Related Repositories
 
-- [**Erehr/curio**](https://github.com/Erehr/curio) — Curio, its Android app and server, and [documentation](https://erehr.github.io/curio/).
-- [**Erehr/curio-plugins**](https://github.com/Erehr/curio-plugins) — Official optional plugins (Book Metadata, AI Generation, Downloader).
+- [**Erehr/curio**](https://github.com/Erehr/curio) - Curio, its Android app and server, and [documentation](https://erehr.github.io/curio/).
+- [**Erehr/curio-plugins**](https://github.com/Erehr/curio-plugins) - Official optional plugins: AI search, Map, Editor, Converter, Upscaler, AI generation, Book Metadata and Downloader.
 
 ---
 

@@ -10,7 +10,7 @@ Send to Curio
 
 At most 132 characters.
 
-> Save pictures, video, sound, files and links from the browser to your Curio libraries, with folders, tags and notes.
+> Save pictures, video, sound, files and links from the browser to Curio libraries, with folders, tags and notes.
 
 ## Category
 
@@ -18,16 +18,16 @@ Productivity, as the store calls it; confirm the exact category names at upload.
 
 ## Description
 
-> Send to Curio saves what you find on the web into Curio, the free desktop app for collecting and organising pictures, video, sound, documents and links. Curio must be installed and running on the same computer: the extension talks only to it, on this computer.
+> Send to Curio saves finds from the web into Curio, the free app for collecting and organising pictures, video, sound, documents and links. Curio must be installed on the same device: the extension talks only to it, on this device.
 >
 > Save
 > • Right-click a picture, video, sound, link or page: Save to Curio opens the editor before saving. Use the quick-save shortcut to skip the editor.
 > • Alt+click, drag onto the drop zone, or the button on pictures.
 > • Screenshots of the visible page or an area, and the page itself as a link.
-> • Keyboard shortcuts for each, and site rules: a library, folders and tags of their own for what you save from a site, with tags taken from the page.
+> • Keyboard shortcuts for each, and site rules: a library, folders and tags of their own for saves from a site, with tags taken from the page.
 >
 > Choose where
-> • Any library on this computer, open or closed; its folders and tags as Curio has them, with their colours.
+> • Any library on this device, open or closed, and those of other computers added in Curio; folders and tags as Curio has them, with their colours.
 > • The panel, in a window or the browser's side panel: folders, tags, name, notes, rating and choice fields.
 >
 > Gets the real file
@@ -47,7 +47,7 @@ Productivity, as the store calls it; confirm the exact category names at upload.
 
 For the Chrome Web Store's single-purpose field:
 
-> Save content from web pages into the Curio desktop app running on the same computer.
+> Save content from web pages into the Curio app running on the same device.
 
 ## Pictures
 
