@@ -14,7 +14,7 @@ import { Selection, cursorOf } from './selection.js'
 import * as Tags from './tags.js'
 import * as Libs from './libraries.js'
 import * as Choices from './choices.js'
-import { icon, loadAll } from './icons.js'
+import { icon, iconsFor } from './icons.js'
 
 const $ = (id) => /** @type {any} */ (document.getElementById(id))
 const params = new URLSearchParams(location.search)
@@ -301,7 +301,7 @@ async function libraryChanged(initial = null, quiet = false) {
   if (gen !== generation) return
   if (cached) lists = { folders: cached.folders || [], tags: cached.tags || [], tagGroups: cached.tagGroups || [], fields: cached.fields || [] }
   else lists = { folders: [], tags: [], tagGroups: [], fields: [] }
-  if (lists.folders.some((f) => f.icon)) await loadAll()
+  await iconsFor(lists.folders)
   if (gen !== generation) return
   await recent()
   if (gen !== generation) return
@@ -334,7 +334,7 @@ async function libraryChanged(initial = null, quiet = false) {
       else say('')
     } else say('')
     selection.chosen = selection.chosen.filter((id) => folders.some((f) => f.id === id))
-    if (folders.some((f) => f.icon)) await loadAll()
+    await iconsFor(folders)
     if (gen !== generation) return
     await recent()
     if (gen !== generation) return
@@ -1272,7 +1272,8 @@ async function drawDrops(fresh) {
   Libs.render($('dropLibrary'), libs, lib)
   $('dropSwatch').style.background = libs.find((l) => dst.libraryKey(l) === lib)?.color || ''
   let folders = (lib && (await store.lists(lib))?.folders) || []
-  if (folders.some((f) => f.icon)) await loadAll()
+  await iconsFor(folders)
+  if (dropLib !== lib) return
   const recent = [...new Set(d.recents.filter((r) => r.library === lib).flatMap((r) => r.folders))].filter((id) => folders.some((f) => f.id === id))
   const list = Folders.view({ folders, chosen: [], recent, filter: '', tab: 'all', collapsed: new Set(), canCreate: false, all: true })
   Folders.render($('dropFolders'), { list, chosen: [], allOn: false, active: -1, reveal: false, collapsed: new Set(), empty: S.noFolders, onPick: () => {}, onCreate: () => {}, onCollapse: () => {} })

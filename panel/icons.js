@@ -50,6 +50,13 @@ let all = null
 let reading = null
 export const loadAll = () => (reading ||= fetch(new URL('./tabler.json', import.meta.url)).then((r) => r.json()).then((j) => void (all = j), () => {}))
 export const has = (name) => !!name && !!(ICONS[name] || all?.[name])
+/** Reads them for folders that carry one not among those above. */
+export const iconsFor = async (folders) => {
+  if (folders.some((f) => f.icon && !has(f.icon))) await loadAll()
+}
+
+/** The icons drawn so far, to copy rather than parse again for each row. @type {Map<string, DocumentFragment>} */
+const drawn = new Map()
 
 /** An icon as an inline SVG element of the given size, drawn in the text colour. */
 export function icon(name, size = 16) {
@@ -60,9 +67,12 @@ export function icon(name, size = 16) {
   s.setAttribute('aria-hidden', 'true')
   s.classList.add('ico')
   const body = ICONS[name] || all?.[name] || ''
-  if (body) {
+  if (body && !drawn.has(name)) {
     const doc = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg">${body}</svg>`, 'image/svg+xml')
-    for (const node of [...doc.documentElement.childNodes]) s.append(document.importNode(node, true))
+    const parts = document.createDocumentFragment()
+    for (const node of [...doc.documentElement.childNodes]) parts.append(document.importNode(node, true))
+    drawn.set(name, parts)
   }
+  if (body) s.append(drawn.get(name).cloneNode(true))
   return s
 }

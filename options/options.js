@@ -306,7 +306,7 @@ async function start() {
   shortcuts()
   Rules.mount($('rules'), { fetchLists })
   waiting()
-  setInterval(waiting, 3000)
+  setInterval(() => !document.hidden && waiting(), 3000)
   addEventListener('focus', () => (shortcuts(), Rules.reload()))
   for (const id of ['off', 'minSize', 'eagle', 'rememberFolder', 'makeFolders', 'cookies', 'browserDownload', 'aliases', 'altClick', 'mode', 'dragOff', 'hoverCorner', 'hoverSize', 'hoverMin']) $(id).addEventListener('change', save)
   if (c.token) {
