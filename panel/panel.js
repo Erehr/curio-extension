@@ -704,7 +704,8 @@ function openTagPicker() {
   pop.style.width = width + 'px'
   pop.style.height = height + 'px'
   pop.style.left = Math.min((box.left - cols.left) * scale, colsW - width - 8) + 'px'
-  pop.style.top = (under ? (box.bottom - cols.top) * scale + 4 : (box.top - cols.top) * scale - height - 4) + 'px'
+  // in a narrow panel the columns are one under the other and scroll
+  pop.style.top = pop.parentElement.scrollTop + (under ? (box.bottom - cols.top) * scale + 4 : (box.top - cols.top) * scale - height - 4) + 'px'
   tagGroup = null
   tagActive = -1
   pop.hidden = false
