@@ -31,7 +31,7 @@ Productivity, as the store calls it; confirm the exact category names at upload.
 > • The panel, in a window or the browser's side panel: folders, tags, name, notes, rating and choice fields.
 >
 > Gets the real file
-> • The largest version a page offers (srcset, picture, known image hosts), fetched by the browser with your sign-ins, so pictures behind a login come through.
+> • The largest version a page offers (srcset, picture, known image hosts); files behind a login too, with the site's cookies turned on in Options.
 > • Files up to 2 GB.
 > • A link already in the library isn't saved twice.
 >
