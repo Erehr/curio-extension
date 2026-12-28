@@ -801,8 +801,7 @@ function privateFor(s) {
 
 async function dispatch(rec) {
   const s = await store.settings()
-  const elsewhere = !!(await libraryOf(rec))?.computer
-  rec = { ...rec, ...cap.routeOf(rec, { browser: s.browserDownload || (s.cookies && elsewhere), isPrivate: privateFor(s) }) }
+  rec = { ...rec, ...cap.routeOf(rec, { browser: s.browserDownload, isPrivate: privateFor(s) }) }
   rec = rec.via === 'bytes' ? cap.advance(rec, 'fetching', { ruleId: await refererRule(rec) }) : cap.advance(rec, 'sending')
   await store.putCapture(rec)
   // a page's choice and a rule's place leave the last destination as it was, and a rule's tags don't stay with it
