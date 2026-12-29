@@ -334,7 +334,8 @@ async function launch() {
   const chrome = opt.browser === 'chrome'
   const argv = [`--user-data-dir=${PROFILE}`, '--no-first-run', '--no-default-browser-check', '--disable-sync', '--lang=en-US', '--accept-lang=en-US', '--window-size=1200,900']
   if (chrome) argv.push('--remote-debugging-pipe', '--enable-unsafe-extension-debugging')
-  else argv.push(`--remote-debugging-port=${DEBUG_PORT}`, `--load-extension=${EXT}`, '--disable-features=DisableLoadExtensionCommandLineSwitch')
+  // Edge tells Windows of its tabs even without a window, and Alt+Tab would keep each until Explorer starts again
+  else argv.push(`--remote-debugging-port=${DEBUG_PORT}`, `--load-extension=${EXT}`, '--disable-features=DisableLoadExtensionCommandLineSwitch,msWindowTabManagerPublic')
   if (LINUX) argv.push('--enable-unsafe-extension-debugging')
   if (!opt.show) argv.unshift('--headless=new')
   if (opt.scale) argv.push(`--force-device-scale-factor=${opt.scale}`)
