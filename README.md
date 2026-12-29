@@ -93,10 +93,10 @@
 
 | Default shortcut | Command |
 |---|---|
+| `Alt+D` | Save current page as a link (opens panel) |
 | `Alt+Shift+S` | Quick save item under the pointer without opening the panel |
 | `Alt+Shift+C` | Open the toolbar menu |
 | `Alt+Shift+A` | Screenshot a dragged area (`Esc` to cancel) |
-| `Alt+Shift+L` | Save current page as a link (opens panel) |
 | *(unbound)* | Screenshot visible tab area |
 | *(unbound)* | Quick-save page as link to **All** in the last library |
 
