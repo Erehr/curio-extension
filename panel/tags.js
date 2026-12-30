@@ -14,9 +14,22 @@ export function add(list, text) {
   return out
 }
 
+/** A group and those it is in, from the top. */
+function trailOf(groups) {
+  const byId = new Map(groups.map((g) => [g.id, g]))
+  return (id) => {
+    const out = []
+    for (let g = byId.get(id); g; g = byId.get(g.parentId)) out.unshift(g)
+    return out
+  }
+}
+/** A group's own colour, else that of the group it is in. */
+const colorIn = (trail) => [...trail].reverse().find((g) => g.color)?.color || null
+
 /** Colour of each tag: its own, else its group's. */
 export function colors(tags, groups) {
-  const byGroup = new Map(groups.map((g) => [g.id, g.color]))
+  const trail = trailOf(groups)
+  const byGroup = new Map(groups.map((g) => [g.id, colorIn(trail(g.id))]))
   return new Map(tags.map((t) => [t.name.toLowerCase(), t.color || byGroup.get(t.groupIds?.[0]) || '']).filter(([, c]) => c))
 }
 
@@ -45,10 +58,13 @@ export function recommended(text, tags, chosen, max = 8) {
  */
 export function sections(p) {
   const term = p.q.trim().toLowerCase()
-  const inGroup = (t) => p.group == null || (p.group === 'none' ? !t.groupIds?.length : t.groupIds?.includes(p.group))
+  const trail = trailOf(p.groups)
+  const inside = new Set(p.groups.filter((g) => trail(g.id).some((x) => x.id === p.group)).map((g) => g.id))
+  const inGroup = (t) => p.group == null || (p.group === 'none' ? !t.groupIds?.length : t.groupIds?.some((g) => inside.has(g)))
   const pool = p.tags.filter(inGroup)
-  const groupOf = new Map(p.groups.map((g) => [g.id, g]))
-  const colour = (t) => t.color || groupOf.get(t.groupIds?.[0])?.color || null
+  const colour = (t) => t.color || colorIn(trail(t.groupIds?.[0]))
+  // the section a tag goes to: its first group, or the one chosen, or its first inside that
+  const home = (t) => (p.group == null || t.groupIds?.includes(p.group) ? p.group ?? t.groupIds?.[0] : t.groupIds?.find((g) => inside.has(g)))
   const row = (t, kind) => ({ name: t.name, count: t.count, star: t.starred, color: colour(t), kind })
   if (term) {
     const rank = (t) => (t.name.toLowerCase().startsWith(term) ? 0 : 1)
@@ -65,27 +81,26 @@ export function sections(p) {
   if (recent.length) out.push({ id: 'recent', name: 'Recently', rows: recent.map((t) => row(t, 'recent')) })
   if (p.group == null && p.recommended.length) out.push({ id: 'recommended', name: 'Recommended', rows: p.recommended.map((r) => ({ name: r.name, count: r.count, color: r.tag ? colour(r.tag) : null, kind: 'suggest' })) })
   for (const g of p.groups) {
-    if (p.group != null && p.group !== g.id) continue
-    const list = take(pool.filter((t) => t.groupIds?.[0] === g.id || (p.group === g.id && t.groupIds?.includes(g.id))))
-    if (list.length) out.push({ id: 'g' + g.id, name: p.group === g.id ? null : g.name, color: g.color, rows: list.map((t) => row(t, 'tag')) })
+    const list = take(pool.filter((t) => home(t) === g.id))
+    if (list.length) out.push({ id: 'g' + g.id, name: p.group === g.id ? null : trail(g.id).map((x) => x.name).join(' / '), color: colorIn(trail(g.id)), rows: list.map((t) => row(t, 'tag')) })
   }
   const rest = take([...pool].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)))
   if (rest.length) out.push({ id: 'others', name: out.length && p.group !== 'none' ? (p.groups.length ? 'Uncategorized' : 'Others') : null, rows: rest.slice(0, 500).map((t) => row(t, 'tag')) })
   return out
 }
 
-/** The group list beside the tags: All, each group, Uncategorized. */
+/** The group list beside the tags: All, each group with those inside it, Uncategorized. */
 export function groupRows(tags, groups) {
+  const trail = trailOf(groups)
   const counts = new Map()
   let uncategorized = 0
   for (const t of tags) {
     if (!t.groupIds?.length) uncategorized++
     else {
-      const ids = t.groupIds.length > 1 ? new Set(t.groupIds) : t.groupIds
-      for (const id of ids) counts.set(id, (counts.get(id) || 0) + 1)
+      for (const id of new Set(t.groupIds.flatMap((g) => trail(g).map((x) => x.id)))) counts.set(id, (counts.get(id) || 0) + 1)
     }
   }
-  return [{ id: null, name: 'All', icon: 'bookmark-filled', count: tags.length }, ...groups.map((g) => ({ id: g.id, name: g.name, color: g.color, icon: 'bookmark', count: counts.get(g.id) || 0 })), { id: 'none', name: 'Uncategorized', icon: 'question-mark', count: uncategorized }]
+  return [{ id: null, name: 'All', icon: 'bookmark-filled', count: tags.length }, ...groups.map((g) => ({ id: g.id, name: g.name, color: colorIn(trail(g.id)), depth: trail(g.id).length - 1, icon: 'bookmark', count: counts.get(g.id) || 0 })), { id: 'none', name: 'Uncategorized', icon: 'question-mark', count: uncategorized }]
 }
 
 /**
@@ -134,6 +149,7 @@ export function renderPicker(p) {
   p.side.replaceChildren(...p.groups.map((g) => {
     const r = document.createElement('div')
     r.className = 'p-side-row' + (p.group === g.id ? ' on' : '')
+    if (g.depth) r.style.paddingInlineStart = 6 + g.depth * 12 + 'px'
     const ic = icon(g.icon, g.color ? 15 : 13)
     if (g.color) ic.style.color = g.color
     else ic.classList.add('faint')
