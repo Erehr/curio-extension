@@ -79,13 +79,12 @@ test('the library\'s own choice fields show at once, a plugin\'s behind More fie
   assert.deepEqual(more.map((x) => x.key), ['theirs'])
 })
 
-test('the library starts as the one open in Curio, unless one is wanted', () => {
+test('the library starts as the last one saved to, unless one is wanted', () => {
   const libs = [{ id: 'a', state: 'closed', default: false }, { id: 'b', state: 'window', default: false }, { id: 'c', state: 'window', default: true }]
-  assert.equal(firstChoice(libs, null, 'a'), 'c', 'of two windows the one used last')
+  assert.equal(firstChoice(libs, null, 'a'), 'a', 'another one open in Curio changes nothing')
   assert.equal(firstChoice(libs, 'b', 'a'), 'b')
-  assert.equal(firstChoice(libs, null, 'a', false), 'a', 'a list from before says nothing of what is open now')
+  assert.equal(firstChoice(libs, null, null), 'c', 'before the first save, of two windows the one used last')
   const none = libs.map((l) => ({ ...l, state: l.default ? 'background' : 'closed' }))
-  assert.equal(firstChoice(none, null, 'a'), 'a', 'with no window the last one saved to')
   assert.equal(firstChoice(none, null, null), 'c')
   assert.equal(firstChoice([], null, null), null)
 })

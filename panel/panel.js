@@ -34,8 +34,6 @@ const SIZE = { width: 560, height: 540 }
 /** @type {any[]} */ let libs = []
 /** @type {string | null} */ let library = null
 /** The library chosen by hand, which stays for what comes next. @type {string | null} */ let picked = null
-/** Whether `libs` is Curio's own answer rather than the one kept from before. */
-let libsLive = false
 let lists = { folders: /** @type {any[]} */ ([]), tags: /** @type {any[]} */ ([]), tagGroups: /** @type {any[]} */ ([]), fields: /** @type {any[]} */ ([]) }
 let rating = 0
 let favorite = false
@@ -256,15 +254,13 @@ async function loadLibraries(wanted) {
   if (cached && !libs.length) libs = cached.list
   try {
     libs = await connection.libraries(curio)
-    libsLive = true
     await store.setLibraries(libs)
   } catch (e) {
-    libsLive = false
     if (e.code === 'unauthorized' || e.code === 'not_allowed') return showSetup(e.message)
     status(e.message, 'error')
   }
   const d = await store.dest()
-  library = Libs.firstChoice(libs, wanted || picked, d.last?.library || null, libsLive)
+  library = Libs.firstChoice(libs, wanted || picked, d.last?.library || null)
   Libs.render($('library'), libs, library)
   const explicitDest = what?.capture?.dest && what.capture.dest.library === library && what.capture.from !== 'last' ? { folders: what.capture.dest.folders, tags: what.capture.dest.tags } : null
   await libraryChanged(explicitDest)
@@ -1273,12 +1269,8 @@ async function wake() {
   try {
     libs = await connection.libraries(curio)
     await store.setLibraries(libs)
-    // with nothing in the form and no library chosen by hand, another one opened in Curio meanwhile is the one
-    const next = what || picked ? library : Libs.firstChoice(libs, null, library)
-    const other = next !== library
-    library = next
     Libs.render($('library'), libs, library)
-    await libraryChanged(other ? null : { keep: true, tags }, true)
+    await libraryChanged({ keep: true, tags }, true)
     if (!$('dropCard').hidden) drawDrops(true)
   } catch {}
 }
@@ -1322,7 +1314,7 @@ function showDrops() {
 /** The folders of the chosen library, as the drag card has them: All first, recently used ones above the tree. */
 async function drawDrops(fresh) {
   const d = await store.dest()
-  dropLib = Libs.firstChoice(libs, picked, d.last?.library || null, libsLive)
+  dropLib = Libs.firstChoice(libs, picked, d.last?.library || null)
   const lib = dropLib
   Libs.render($('dropLibrary'), libs, lib)
   let folders = (lib && (await store.lists(lib))?.folders) || []
@@ -1623,14 +1615,6 @@ async function dragCard(grant) {
   libs = (await store.libraries())?.list || []
   const conn = await store.conn()
   dropClient = conn.token ? connection.client(conn) : null
-  // which library is open now, unless Curio is slow to say: later it would change under the pointer
-  const fresh = dropClient && connection.libraries(dropClient).catch(() => null)
-  const now = await Promise.race([fresh, new Promise((r) => setTimeout(r, 300))])
-  if (now) {
-    libs = now
-    libsLive = true
-    store.setLibraries(now)
-  }
   const off = (text) => {
     $('dropOff').textContent = text
     $('dropOff').hidden = !text

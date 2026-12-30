@@ -130,15 +130,12 @@ export function wire(select, done = () => {}) {
   })
 }
 
-/**
- * The library to start with: the one wanted, else the one in the Curio window used last, else the last one saved to, else the default one; never another in place of one that is gone.
- * `live` is whether the list is Curio's own answer, since what was open when it last answered says nothing of now.
- */
-export function firstChoice(list, wanted, last, live = true) {
+/** The library to start with: the one wanted, else the last one saved to, else the one open in Curio, else the default one; never another in place of one that is gone. */
+export function firstChoice(list, wanted, last) {
   if (wanted) return wanted
-  const open = live && openLibrary(list)
-  if (open) return open
   if (last) return last
+  const open = openLibrary(list)
+  if (open) return open
   const d = list.find((l) => l.default && l.state !== 'offline') || list.find((l) => l.state !== 'offline')
   return d ? libraryKey(d) : null
 }

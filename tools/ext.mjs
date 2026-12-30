@@ -1355,7 +1355,7 @@ try {
   if (!LINUX) check('Pairing: Curio made a token', !!paired)
   const options = await browser.open(`chrome-extension://${id}/options/options.html`)
   await options.eval(`chrome.storage.local.set({ conn: { port: ${port}, token: ${JSON.stringify(paired || api.token)} }, settings: { v: 1, off: [], minSize: 24, eagle: true, makeFolders: false, keepTags: false, cookies: true, loopbackPort: ${WEB} }, dest: ${JSON.stringify({ rules: [FOLLOW] })} })`)
-  // the panel starts at the library open in Curio's window, which the fixtures count on.
+  // before the first save the panel starts at the library open in Curio's window, which the fixtures count on.
   // Held in the background first: showing its window then counts as used, where a new process's counts only if Windows gives it focus.
   await curio.folder.list({ library: firstLib.id })
   await curio.library.open({ library: firstLib.id })
