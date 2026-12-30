@@ -460,7 +460,9 @@ async function shoot(tab, crop) {
   if (!id) return
   const pageUrl = fresh.url || ''
   const title = C.text(fresh.title || '', C.LIMITS.title) || C.hostOf(pageUrl) || 'Screenshot'
-  const raw = { kind: 'image', src: '', candidates: [], inPage: false, pageUrl, pageTitle: title, link: pageUrl, title, type: 'file' }
+  const page = await askFrame(tab.id, 0, {}, 'page', undefined, 2000)
+  const given = page ? { tags: page.tags, rating: page.rating, favorite: page.favorite, explicit: page.explicit, fields: page.fields, hints: page.hints } : {}
+  const raw = { ...given, kind: 'image', src: '', candidates: [], inPage: false, pageUrl, pageTitle: title, link: pageUrl, title, type: 'file' }
   await start({ raw, tab: fresh, pageUrl, frameId: 0, trigger: 'shot', shot: id, ask: true })
 }
 
@@ -520,11 +522,11 @@ async function sideDrop(msg) {
   return frameDrop({ at: 'folder', library: msg.library, folder: msg.folder }, tabId)
 }
 
-/** The panel drawn in the tab's page, on the secret it must show; false where the page can't take it (no content script, a page that blocks the frame). `center` places the panel centered in the viewport instead of beside the pointer. */
-async function inPage(tabId, captureId, mode = 'panel', center = false) {
+/** The panel drawn in the tab's page, on the secret it must show; false where the page can't take it (no content script, a page that blocks the frame). `center` places the panel centered in the viewport instead of beside the pointer, `library` is the one the drag card starts at. */
+async function inPage(tabId, captureId, mode = 'panel', center = false, library = null) {
   const secret = crypto.randomUUID()
   const zoom = await chrome.tabs.getZoom(tabId).catch(() => 1)
-  await chrome.storage.session.set({ [GRANT + secret]: { tabId, capture: captureId, mode, zoom: Number.isFinite(zoom) && zoom > 0 ? zoom : 1, at: Date.now() } })
+  await chrome.storage.session.set({ [GRANT + secret]: { tabId, capture: captureId, mode, library, zoom: Number.isFinite(zoom) && zoom > 0 ? zoom : 1, at: Date.now() } })
   const shown = await chrome.tabs.sendMessage(tabId, { type: M.frameOpen, secret, mode, center }, { frameId: 0 }).catch(() => false)
   if (shown !== true) await chrome.storage.session.remove(GRANT + secret)
   return shown === true
@@ -537,7 +539,7 @@ async function frameGrant(msg, sender) {
   if (!g) return null
   await chrome.storage.session.remove(key)
   if (sender.tab?.id !== g.tabId || !sender.url?.startsWith(PANEL_URL + '?frame=1') || !sender.frameId || Date.now() - g.at > 30000) return null
-  return { capture: g.capture, mode: g.mode, tab: g.tabId, zoom: Number.isFinite(g.zoom) && g.zoom > 0 ? g.zoom : 1 }
+  return { capture: g.capture, mode: g.mode, library: g.library || null, tab: g.tabId, zoom: Number.isFinite(g.zoom) && g.zoom > 0 ? g.zoom : 1 }
 }
 
 /** The panel, on a capture or empty: an open side panel in that window takes it; else the tab's page draws the floating card; else the panel's own window, reused and brought forward, or a new centered one. */
@@ -647,7 +649,7 @@ async function start({ raw, tab, pageUrl, frameUrl = null, frameId = 0, ask = fa
   const host = C.hostOf(pageUrl)
   const d = await store.dest()
   const ruled = dest ? Rules.apply(d.rules, draft, host) : null
-  const r = ruled ? { dest: { ...dest, tags: [...new Set([...(dest.tags || []), ...ruled.tags])] }, from: 'zone', asked: null, rules: { ...ruled, ask: false } } : dst.resolve(draft, d, await knownLibraries(), host, { rememberFolder: settings.rememberFolder, keepTags: settings.keepTags })
+  const r = ruled ? { dest: { ...dest, tags: [...new Set([...(dest.tags || []), ...ruled.tags])] }, from: 'zone', asked: null, rules: { ...ruled, ask: false } } : dst.resolve(draft, d, await knownLibraries(), host, { rememberFolder: settings.rememberFolder, keepTags: settings.keepTags, ask })
   if (r.rules.selectors.length && tab?.id != null && tab.id >= 0) draft.tags = C.tags(JSON.stringify([...draft.tags, ...(await tagsFrom(tab.id, frameId, r.rules.selectors))]))
   const rec = { ...cap.make({ draft, dest: r.dest, trigger, tabId: tab?.id ?? null, frameId, asked: r.asked }), makeFolders: settings.makeFolders, from: r.from, ruleTags: r.rules.tags, ...(tab?.incognito ? { incognito: true } : {}), ...(containerOf(tab) ? { cookieStore: containerOf(tab) } : {}) }
   await forgetOld()
@@ -706,6 +708,15 @@ async function pageSave(msg, sender) {
   const frameId = sender.frameId ?? 0
   const frameUrl = frameId !== 0 ? sender.url || '' : null
   await start({ raw: msg.draft, tab, pageUrl: tab.url || '', frameUrl, frameId, ask, trigger: msg.how, dest })
+}
+
+/** The library a rule or the page names for what is dragged, for the drag card to start at; null where neither does. From the list as last kept, since the card waits for this. */
+async function namedLibrary(raw, tab) {
+  if (!raw) return null
+  const pageUrl = tab.url || ''
+  const list = (await store.libraries())?.list || []
+  const r = dst.resolve(complete(C.checkDraft(raw, pageUrl), tab), await store.dest(), list, C.hostOf(pageUrl), { ask: true })
+  return r.from !== 'last' && r.dest && list.some((l) => dst.libraryKey(l) === r.dest.library) ? r.dest.library : null
 }
 
 async function forgetOld() {
@@ -1110,7 +1121,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
           sideDrags.set(windowId, { tabId, at: Date.now() })
           return 'none'
         }
-        return inPage(tabId, null, 'drop')
+        return inPage(tabId, null, 'drop', false, await namedLibrary(msg.draft, sender.tab).catch(() => null))
       }).then(reply, () => reply(false))
       return true
     }

@@ -246,7 +246,7 @@
     const picked = drag
     held = picked
     // the drag card: the panel's page over the top page, with a drop area beside the folders; nothing where the side panel is open to take the drop
-    send({ type: 'drag.start' }).then((shown) => {
+    send({ type: 'drag.start', draft: C.draftOf(found, { eagle: s.eagle }) }).then((shown) => {
       if (shown === 'none') picked.side = true
     })
   }, { capture: true, passive: true })

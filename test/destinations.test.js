@@ -84,6 +84,23 @@ test('with no place named, a save goes to the last library, whichever is open in
   assert.equal(resolve({ hints: { folders: [2] } }, { ...state, ...FOLLOWED }, LIBS, 'example.com').dest.library, 'lib-b')
 })
 
+test('a page not followed names the place only where the panel shows it first', () => {
+  const page = { hints: { library: 'Work', folders: [2, 'Ext/Attributes'] } }
+  const to = (state, opts) => resolve(page, { ...DEST, ...state }, LIBS, 'other.test', opts)
+  assert.equal(to({}, {}).from, 'last')
+  const shown = to({}, { ask: true })
+  assert.equal(shown.from, 'page')
+  assert.equal(shown.asked.followed, true)
+  assert.equal(shown.dest.library, 'lib-b')
+  assert.deepEqual([shown.dest.folders, shown.dest.folderPaths], [[2], ['Ext/Attributes']])
+  // a rule's own library stays, and the page's is offered
+  const site = [{ field: 'site', op: 'is', value: 'other.test' }]
+  const ruled = to({ rules: [{ conditions: site, library: 'lib-a', folders: [] }] }, { ask: true })
+  assert.deepEqual([ruled.from, ruled.dest.library, ruled.asked.followed], ['rule', 'lib-a', false])
+  // a rule that opens the panel shows it too
+  assert.equal(to({ rules: [{ conditions: site, ask: true }] }, {}).from, 'page')
+})
+
 test('no destination yet: none, and the panel opens', () => {
   assert.equal(resolve({ hints: {} }, { ...DEST, last: null }, LIBS, 'x.test').dest, null)
 })

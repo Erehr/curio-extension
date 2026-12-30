@@ -246,7 +246,7 @@ async function open(c) {
 
 // ---- libraries, folders, tags ----
 
-/** The library a page or a rule gave the capture; that it would be the last one again is no choice, and one a page only asks for waits for Use. */
+/** The library a page or a rule gave the capture; that it would be the last one again is no choice, and one a page asks for against a rule waits for Use. */
 const wantedBy = (rec) => (rec?.dest && rec.from !== 'last' ? rec.dest.library : null)
 
 async function loadLibraries(wanted) {
@@ -262,7 +262,7 @@ async function loadLibraries(wanted) {
   const d = await store.dest()
   library = Libs.firstChoice(libs, wanted || picked, d.last?.library || null)
   Libs.render($('library'), libs, library)
-  const explicitDest = what?.capture?.dest && what.capture.dest.library === library && what.capture.from !== 'last' ? { folders: what.capture.dest.folders, tags: what.capture.dest.tags } : null
+  const explicitDest = what?.capture?.dest && what.capture.dest.library === library && what.capture.from !== 'last' ? { folders: what.capture.dest.folders, paths: what.capture.dest.folderPaths, tags: what.capture.dest.tags } : null
   await libraryChanged(explicitDest)
 }
 
@@ -298,6 +298,7 @@ async function libraryChanged(initial = null, quiet = false) {
   if (gen !== generation) return
   if (cached) lists = { folders: cached.folders || [], tags: cached.tags || [], tagGroups: cached.tagGroups || [], fields: cached.fields || [] }
   else lists = { folders: [], tags: [], tagGroups: [], fields: [] }
+  if (initial?.paths?.length) selection.chosen = [...new Set([...dst.resolvePaths(initial.paths, lists.folders).ids, ...selection.chosen])]
   await iconsFor(lists.folders)
   if (gen !== generation) return
   await recent()
@@ -1613,6 +1614,8 @@ async function dragCard(grant) {
   place(grant.at)
   parent.postMessage({ curio: 'shown' }, '*')
   libs = (await store.libraries())?.list || []
+  // one a rule or the page names counts as chosen, also once the card turns into the form
+  picked = grant.library
   const conn = await store.conn()
   dropClient = conn.token ? connection.client(conn) : null
   const off = (text) => {
