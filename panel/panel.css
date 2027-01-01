@@ -111,6 +111,8 @@ footer > button:not(.icon) { height: 28px; min-width: 72px; padding: 0 12px; fon
 #drop.has .hint, #drop.has #pick { display: none; }
 #preview { display: contents; }
 #preview img, #preview video { width: 100%; height: auto; max-height: 140px; object-fit: contain; display: block; border-radius: calc(6px * var(--r)); }
+/* a page's or link's picture isn't sent when a downloader takes its address */
+#form:has(#asLinkRow[data-intent=download]:not([hidden]) #asLink:checked) #preview img { opacity: .35; }
 #preview .glyph { color: var(--text-faint); margin: 28px 0; }
 .what { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); max-width: calc(100% - 12px); padding: 2px 7px; border-radius: calc(5px * var(--r)); background: rgba(20, 21, 24, .72); color: #fff; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rating-row { flex: none; display: flex; align-items: center; gap: 2px; min-height: 24px; }
